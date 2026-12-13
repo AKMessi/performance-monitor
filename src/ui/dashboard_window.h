@@ -19,7 +19,8 @@ enum class DashboardTab : int {
     CpuCores = 1,
     GpusHardware = 2,
     Processes = 3,
-    Settings = 4
+    HudOverlay = 4,
+    Settings = 5
 };
 
 class DashboardWindow {
@@ -31,6 +32,7 @@ public:
     int runMessageLoop();
     void switchTab(DashboardTab tab);
     bool captureToPng(const std::wstring& path);
+    bool captureOverlayToPng(const std::wstring& path, const AppConfig& overrideCfg);
 
 private:
     struct HitTarget {
@@ -55,6 +57,7 @@ private:
     void drawCpuCoresTab(float w, float h, const TelemetrySnapshot& s);
     void drawGpusHardwareTab(float w, float h, const TelemetrySnapshot& s);
     void drawProcessesTab(float w, float h, const TelemetrySnapshot& s);
+    void drawHudOverlayTab(float w, float h, const TelemetrySnapshot& s);
     void drawSettingsTab(float w, float h, const TelemetrySnapshot& s);
     void drawToast(float w, float h);
 

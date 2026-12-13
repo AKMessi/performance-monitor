@@ -423,6 +423,7 @@ void DashboardWindow::onPaint() {
         case DashboardTab::CpuCores:     drawCpuCoresTab(w, h, latestSnap_); break;
         case DashboardTab::GpusHardware: drawGpusHardwareTab(w, h, latestSnap_); break;
         case DashboardTab::Processes:    drawProcessesTab(w, h, latestSnap_); break;
+        case DashboardTab::HudOverlay:   drawHudOverlayTab(w, h, latestSnap_); break;
         case DashboardTab::Settings:     drawSettingsTab(w, h, latestSnap_); break;
     }
 
@@ -460,11 +461,12 @@ void DashboardWindow::drawHeader(float w, const TelemetrySnapshot& s) {
     // Navigation Tabs
     struct TabSpec { DashboardTab tab; const wchar_t* label; const char* id; float width; };
     const TabSpec tabs[] = {
-        { DashboardTab::Overview,     L"Overview",        "tab_ov",   88.0f },
-        { DashboardTab::CpuCores,     L"CPU & Cores",     "tab_cpu", 104.0f },
-        { DashboardTab::GpusHardware, L"GPUs & Hardware", "tab_gpu", 128.0f },
-        { DashboardTab::Processes,    L"Processes",       "tab_prc",  92.0f },
-        { DashboardTab::Settings,     L"Settings",        "tab_set",  84.0f }
+        { DashboardTab::Overview,     L"Overview",        "tab_ov",   82.0f },
+        { DashboardTab::CpuCores,     L"CPU & Cores",     "tab_cpu",  98.0f },
+        { DashboardTab::GpusHardware, L"GPUs & HW",       "tab_gpu",  92.0f },
+        { DashboardTab::Processes,    L"Processes",       "tab_prc",  86.0f },
+        { DashboardTab::HudOverlay,   L"HUD Overlay",     "tab_hud", 104.0f },
+        { DashboardTab::Settings,     L"Settings",        "tab_set",  78.0f }
     };
 
     float tx = 198.0f;
@@ -1437,6 +1439,252 @@ void DashboardWindow::drawProcessesTab(float w, float h, const TelemetrySnapshot
     }
 }
 
+void DashboardWindow::drawHudOverlayTab(float w, float h, const TelemetrySnapshot& s) {
+    const float pad = 16.0f;
+    float leftW = std::min(680.0f, (w - pad * 2.0f - 14.0f) * 0.56f);
+    float rightW = (w - pad * 2.0f - 14.0f) - leftW;
+    float cardH = h - 66.0f - pad;
+
+    // ==================== LEFT CARD: SELECTABLE METRICS, PRESETS & LAYOUT ====================
+    {
+        D2D1_RECT_F r = D2D1::RectF(pad, 66.0f, pad + leftW, 66.0f + cardH);
+        d2d::drawRoundedCard(rt_, brush_, r, 10.0f, theme::kBgCard, theme::kBorder, &theme::kAccentFps);
+
+        d2d::drawText(rt_, brush_, fonts_.title, L"CUSTOMIZE IN-GAME HUD OVERLAY",
+                      D2D1::RectF(r.left + 16.0f, r.top + 12.0f, r.right - 250.0f, r.top + 32.0f), theme::kTextPrimary);
+
+        // Quick master toggle + HUD-only mode buttons in card header
+        {
+            D2D1_RECT_F b2 = D2D1::RectF(r.right - 134.0f, r.top + 10.0f, r.right - 14.0f, r.top + 34.0f);
+            d2d::drawChip(rt_, brush_, fonts_.tiny, b2, L"Hide Window → HUD",
+                          isHovered("hud_only") ? theme::rgba(0x14382B) : theme::kBgChip,
+                          theme::kAccentFps, theme::kAccentFps);
+            addHit(b2, "hud_only", [this]() {
+                config_.overlayEnabled = true;
+                config_.save();
+                applyOverlayState();
+                ShowWindow(hwnd_, SW_HIDE);
+            });
+
+            D2D1_RECT_F b1 = D2D1::RectF(r.right - 236.0f, r.top + 10.0f, r.right - 140.0f, r.top + 34.0f);
+            bool on = config_.overlayEnabled;
+            d2d::drawChip(rt_, brush_, fonts_.tiny, b1, on ? L"● OVERLAY ON" : L"○ OVERLAY OFF",
+                          on ? theme::rgba(0x0D3326) : (isHovered("hud_tog2") ? theme::kBgChipHover : theme::kBgChip),
+                          on ? theme::kAccentFps : theme::kTextSecondary,
+                          on ? theme::kAccentFps : theme::kBorderBright);
+            addHit(b1, "hud_tog2", [this]() {
+                config_.overlayEnabled = !config_.overlayEnabled;
+                config_.save();
+                applyOverlayState();
+                showToast(config_.overlayEnabled ? L"HUD Overlay Enabled (Ctrl+Shift+O)" : L"HUD Overlay Hidden");
+            });
+        }
+
+        float cy = r.top + 46.0f;
+
+        // 1. One-Click Presets
+        d2d::drawText(rt_, brush_, fonts_.tiny, L"QUICK PRESETS",
+                      D2D1::RectF(r.left + 16.0f, cy, r.right - 16.0f, cy + 16.0f), theme::kTextMuted);
+        cy += 20.0f;
+        {
+            struct PresetSpec { const wchar_t* name; uint32_t mask; const char* id; };
+            const PresetSpec presets[] = {
+                { L"Minimal FPS",     HUD_PRESET_MINIMAL, "pre_min" },
+                { L"Gaming Pro",      HUD_PRESET_GAMING,  "pre_gam" },
+                { L"Thermal & Power", HUD_PRESET_THERMAL, "pre_thm" },
+                { L"Full Bare-Metal", HUD_PRESET_ALL,     "pre_all" }
+            };
+            float pw = (leftW - 32.0f - 24.0f) / 4.0f;
+            for (int i = 0; i < 4; ++i) {
+                float px = r.left + 16.0f + i * (pw + 8.0f);
+                D2D1_RECT_F pr = D2D1::RectF(px, cy, px + pw, cy + 30.0f);
+                bool active = (config_.overlayMetricsMask == presets[i].mask);
+                d2d::drawChip(rt_, brush_, fonts_.smallTxt, pr, presets[i].name,
+                              active ? theme::rgba(0x113328) : (isHovered(presets[i].id) ? theme::kBgChipHover : theme::kBgChip),
+                              active ? theme::kAccentFps : theme::kTextPrimary,
+                              active ? theme::kAccentFps : theme::kBorderBright);
+                uint32_t targetMask = presets[i].mask;
+                addHit(pr, presets[i].id, [this, targetMask]() {
+                    config_.overlayMetricsMask = targetMask;
+                    config_.save();
+                    applyOverlayState();
+                });
+            }
+            cy += 42.0f;
+        }
+
+        // 2. Selectable Metrics Grid (15 independent toggles!)
+        d2d::drawText(rt_, brush_, fonts_.tiny, L"SELECTABLE METRICS (CLICK TO TOGGLE LIVE IN OVERLAY)",
+                      D2D1::RectF(r.left + 16.0f, cy, r.right - 16.0f, cy + 16.0f), theme::kAccentCpu);
+        cy += 22.0f;
+
+        struct MetricToggle {
+            OverlayMetricFlag flag;
+            const wchar_t* label;
+            const char* id;
+            D2D1_COLOR_F accent;
+        };
+        const MetricToggle metrics[] = {
+            { HUD_FPS,             L"Game FPS & Frametime",  "m_fps",   theme::kAccentFps },
+            { HUD_FPS_LOWS,        L"1% / 0.1% Lows & P99",  "m_lows",  theme::kAccentFps },
+            { HUD_FRAMETIME_GRAPH, L"Frametime Oscilloscope","m_graph", theme::kAccentFps },
+            { HUD_GPU_LOAD_TEMP,   L"GPU Load % & Temp",     "m_gpu",   theme::kAccentGpu },
+            { HUD_GPU_HOTSPOT,     L"GPU Hotspot Temp",      "m_ghs",   theme::kAccentGpu },
+            { HUD_GPU_CLOCKS,      L"GPU Core & Mem Clocks", "m_gclk",  theme::kAccentGpu },
+            { HUD_GPU_POWER_FAN,   L"GPU Power, mV & Fan",   "m_gpwr",  theme::kAccentGpu },
+            { HUD_VRAM,            L"Dedicated VRAM Usage",  "m_vram",  theme::kAccentGpu },
+            { HUD_CPU_LOAD_TEMP,   L"CPU Load % & Temp",     "m_cpu",   theme::kAccentCpu },
+            { HUD_CPU_CLOCKS,      L"CPU Boost Clocks",      "m_cclk",  theme::kAccentCpu },
+            { HUD_CPU_POWER,       L"CPU Package Power (W)", "m_cpwr",  theme::kAccentCpu },
+            { HUD_CPU_CORES,       L"Per-Core Mini Bars",    "m_cores", theme::kAccentCpu },
+            { HUD_RAM,             L"System RAM Usage",      "m_ram",   theme::kAccentMem },
+            { HUD_DISK,            L"Disk Read / Write I/O", "m_disk",  theme::kAccentStorage },
+            { HUD_NETWORK,         L"Network Speed & Ping",  "m_net",   theme::kAccentNet }
+        };
+
+        const int cols = 3;
+        const float mgap = 8.0f;
+        const float mw = (leftW - 32.0f - mgap * (cols - 1)) / cols;
+        const float mh = 34.0f;
+
+        for (size_t i = 0; i < ARRAYSIZE(metrics); ++i) {
+            int cc = static_cast<int>(i) % cols;
+            int rr = static_cast<int>(i) / cols;
+            float mx = r.left + 16.0f + cc * (mw + mgap);
+            float my = cy + rr * (mh + mgap);
+            D2D1_RECT_F mr = D2D1::RectF(mx, my, mx + mw, my + mh);
+
+            bool on = config_.hasHudMetric(metrics[i].flag);
+            bool hov = isHovered(metrics[i].id);
+            D2D1_COLOR_F accent = metrics[i].accent;
+            D2D1_COLOR_F bg = on ? D2D1_COLOR_F{ accent.r * 0.14f + 0.06f, accent.g * 0.14f + 0.08f, accent.b * 0.14f + 0.11f, 1.0f }
+                                 : (hov ? theme::kBgChipHover : theme::kBgCardAlt);
+            D2D1_COLOR_F bd = on ? accent : theme::kBorder;
+
+            d2d::drawRoundedCard(rt_, brush_, mr, 7.0f, bg, bd);
+
+            // Status check badge on left
+            D2D1_RECT_F chk = D2D1::RectF(mr.left + 8.0f, mr.top + 9.0f, mr.left + 24.0f, mr.top + 25.0f);
+            brush_->SetColor(on ? accent : theme::rgba(0x1E2A3D));
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(chk, 4.0f, 4.0f), brush_);
+            if (on) {
+                d2d::drawText(rt_, brush_, fonts_.tiny, L"✓", chk, theme::rgba(0x090C12), DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
+
+            d2d::drawText(rt_, brush_, fonts_.smallTxt, metrics[i].label,
+                          D2D1::RectF(mr.left + 30.0f, mr.top, mr.right - 6.0f, mr.bottom),
+                          on ? theme::kTextPrimary : theme::kTextMuted);
+
+            OverlayMetricFlag fl = metrics[i].flag;
+            addHit(mr, metrics[i].id, [this, fl]() {
+                config_.toggleHudMetric(fl);
+                config_.save();
+                applyOverlayState();
+            });
+        }
+
+        cy += ((ARRAYSIZE(metrics) + cols - 1) / cols) * (mh + mgap) + 14.0f;
+
+        // 3. Layout, Position & Opacity Controls
+        d2d::drawText(rt_, brush_, fonts_.tiny, L"LAYOUT, POSITION & TRANSPARENCY",
+                      D2D1::RectF(r.left + 16.0f, cy, r.right - 16.0f, cy + 16.0f), theme::kTextMuted);
+        cy += 22.0f;
+
+        auto pillBtn = [&](float x, float y, float bw, const wchar_t* lbl, bool active, const std::string& id, std::function<void()> fn) {
+            D2D1_RECT_F br = D2D1::RectF(x, y, x + bw, y + 28.0f);
+            d2d::drawChip(rt_, brush_, fonts_.smallTxt, br, lbl,
+                          active ? theme::rgba(0x162C42) : (isHovered(id) ? theme::kBgChipHover : theme::kBgChip),
+                          active ? theme::kAccentCpu : theme::kTextSecondary,
+                          active ? theme::kAccentCpu : theme::kBorder);
+            addHit(br, id, std::move(fn));
+        };
+
+        // Row A: Style + Corner
+        d2d::drawText(rt_, brush_, fonts_.smallTxt, L"Style", D2D1::RectF(r.left + 16.0f, cy, r.left + 72.0f, cy + 28.0f), theme::kTextSecondary);
+        pillBtn(r.left + 76.0f,  cy, 88.0f, L"Full Card",   !config_.overlayCompact, "h_full", [this]() { config_.overlayCompact = false; config_.save(); applyOverlayState(); });
+        pillBtn(r.left + 170.0f, cy, 98.0f, L"Compact Bar",  config_.overlayCompact, "h_comp", [this]() { config_.overlayCompact = true;  config_.save(); applyOverlayState(); });
+
+        d2d::drawText(rt_, brush_, fonts_.smallTxt, L"Corner", D2D1::RectF(r.left + 292.0f, cy, r.left + 348.0f, cy + 28.0f), theme::kTextSecondary);
+        const wchar_t* corners[] = { L"TL", L"TR", L"BL", L"BR" };
+        for (int i = 0; i < 4; ++i) {
+            pillBtn(r.left + 350.0f + i * 48.0f, cy, 42.0f, corners[i], config_.overlayCorner == i, "h_c_" + std::to_string(i), [this, i]() {
+                config_.overlayCorner = i; config_.save(); applyOverlayState();
+            });
+        }
+        cy += 38.0f;
+
+        // Row B: Opacity
+        d2d::drawText(rt_, brush_, fonts_.smallTxt, L"Opacity", D2D1::RectF(r.left + 16.0f, cy, r.left + 72.0f, cy + 28.0f), theme::kTextSecondary);
+        const uint8_t alphas[] = { 175, 210, 230, 248 };
+        const wchar_t* aLbls[] = { L"68%", L"82%", L"90%", L"97%" };
+        for (int i = 0; i < 4; ++i) {
+            uint8_t a = alphas[i];
+            bool act = (std::abs(static_cast<int>(config_.overlayAlpha) - static_cast<int>(a)) <= 12);
+            pillBtn(r.left + 76.0f + i * 64.0f, cy, 58.0f, aLbls[i], act, "h_a_" + std::to_string(i), [this, a]() {
+                config_.overlayAlpha = a; config_.save(); applyOverlayState();
+            });
+        }
+
+        d2d::drawText(rt_, brush_, fonts_.monoTiny, L"Hotkeys: Ctrl+Shift+O (Toggle) · Ctrl+Shift+P (Corner/Bar)",
+                      D2D1::RectF(r.left + 16.0f, r.bottom - 26.0f, r.right - 16.0f, r.bottom - 8.0f), theme::kTextMuted);
+    }
+
+    // ==================== RIGHT CARD: LIVE WYSIWYG HUD PREVIEW ====================
+    {
+        float rx0 = pad + leftW + 14.0f;
+        D2D1_RECT_F r = D2D1::RectF(rx0, 66.0f, rx0 + rightW, 66.0f + cardH);
+        d2d::drawRoundedCard(rt_, brush_, r, 10.0f, theme::kBgCard, theme::kBorder, &theme::kAccentCpu);
+
+        d2d::drawText(rt_, brush_, fonts_.title, L"LIVE OVERLAY PREVIEW (1:1 SCALE)",
+                      D2D1::RectF(r.left + 16.0f, r.top + 12.0f, r.right - 16.0f, r.top + 32.0f), theme::kTextPrimary);
+
+        // Simulated game viewport canvas
+        D2D1_RECT_F stage = D2D1::RectF(r.left + 16.0f, r.top + 42.0f, r.right - 16.0f, r.bottom - 56.0f);
+        d2d::drawRoundedCard(rt_, brush_, stage, 8.0f, theme::rgba(0x06090F), theme::kBorder);
+
+        // Subtle viewport grid lines so transparency/opacity is visually obvious!
+        brush_->SetColor(theme::rgba(0x1A2538, 0.35f));
+        for (float gx = stage.left + 28.0f; gx < stage.right; gx += 28.0f) {
+            rt_->DrawLine(D2D1::Point2F(gx, stage.top + 2.0f), D2D1::Point2F(gx, stage.bottom - 2.0f), brush_, 1.0f);
+        }
+        for (float gy = stage.top + 28.0f; gy < stage.bottom; gy += 28.0f) {
+            rt_->DrawLine(D2D1::Point2F(stage.left + 2.0f, gy), D2D1::Point2F(stage.right - 2.0f, gy), brush_, 1.0f);
+        }
+
+        // Measure & render exact live HUD centered inside stage (clamped if compact strip exceeds stage width)
+        int hudW = 308, hudH = 220;
+        OverlayWindow::measureSize(s, config_, hudW, hudH);
+        float stageW = stage.right - stage.left;
+        float stageH = stage.bottom - stage.top;
+        float drawW = static_cast<float>(hudW);
+        float drawH = static_cast<float>(hudH);
+        float scale = 1.0f;
+        if (drawW > stageW - 24.0f) scale = std::min(scale, (stageW - 24.0f) / drawW);
+        if (drawH > stageH - 24.0f) scale = std::min(scale, (stageH - 24.0f) / drawH);
+
+        float ox = stage.left + (stageW - drawW * scale) * 0.5f;
+        float oy = stage.top + (stageH - drawH * scale) * 0.5f;
+
+        D2D1_MATRIX_3X2_F prevXf;
+        rt_->GetTransform(&prevXf);
+        if (scale < 0.999f) {
+            rt_->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale, D2D1::Point2F(ox, oy)) * prevXf);
+        }
+        OverlayWindow::renderHud(d2dFactory_, rt_, brush_, fonts_, s, config_, ox, oy, drawW, drawH);
+        rt_->SetTransform(prevXf);
+
+        // Footer metadata pill
+        int enabledCount = 0;
+        for (int b = 0; b < 15; ++b) if (config_.overlayMetricsMask & (1u << b)) ++enabledCount;
+        wchar_t meta[128];
+        std::swprintf(meta, 128, L"Size: %d × %d px  ·  %d / 15 Metrics Active  ·  Click-Through · Always On Top",
+                      hudW, hudH, enabledCount);
+        d2d::drawText(rt_, brush_, fonts_.monoSmall, meta,
+                      D2D1::RectF(r.left + 16.0f, r.bottom - 44.0f, r.right - 16.0f, r.bottom - 14.0f),
+                      theme::kAccentFps, DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+}
+
 void DashboardWindow::drawSettingsTab(float w, float h, const TelemetrySnapshot& s) {
     const float pad = 16.0f;
     float colW = (w - pad * 2.0f - 14.0f) * 0.5f;
@@ -1676,6 +1924,7 @@ bool DashboardWindow::captureToPng(const std::wstring& path) {
                         case DashboardTab::CpuCores:     drawCpuCoresTab(static_cast<float>(w), static_cast<float>(h), latestSnap_); break;
                         case DashboardTab::GpusHardware: drawGpusHardwareTab(static_cast<float>(w), static_cast<float>(h), latestSnap_); break;
                         case DashboardTab::Processes:    drawProcessesTab(static_cast<float>(w), static_cast<float>(h), latestSnap_); break;
+                        case DashboardTab::HudOverlay:   drawHudOverlayTab(static_cast<float>(w), static_cast<float>(h), latestSnap_); break;
                         case DashboardTab::Settings:     drawSettingsTab(static_cast<float>(w), static_cast<float>(h), latestSnap_); break;
                     }
                     rt_->EndDraw();
@@ -1718,6 +1967,11 @@ bool DashboardWindow::captureToPng(const std::wstring& path) {
         wic->Release();
     }
     return saved;
+}
+
+bool DashboardWindow::captureOverlayToPng(const std::wstring& path, const AppConfig& overrideCfg) {
+    latestSnap_ = engine_.getSnapshot();
+    return overlay_.captureToPng(path, latestSnap_, overrideCfg);
 }
 
 } // namespace pm

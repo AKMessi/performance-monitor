@@ -5,6 +5,7 @@
 #include "ui/d2d_helpers.h"
 #include <d2d1.h>
 #include <dwrite.h>
+#include <string>
 
 namespace pm {
 
@@ -21,13 +22,27 @@ public:
 
     void update(const TelemetrySnapshot& snap, const AppConfig& cfg);
 
+    // Measure & render exact HUD into any Direct2D target (used both by real HUD and Dashboard live WYSIWYG preview!)
+    static void measureSize(const TelemetrySnapshot& snap, const AppConfig& cfg, int& outW, int& outH);
+    static void renderHud(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush,
+                          const d2d::FontPack& fonts, const TelemetrySnapshot& snap,
+                          const AppConfig& cfg, float originX, float originY, float w, float h);
+
+    // Capture exact rendered HUD overlay to PNG (for verification)
+    bool captureToPng(const std::wstring& path, const TelemetrySnapshot& snap, const AppConfig& cfg);
+
 private:
     static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 
     void ensureSurface(int width, int height);
     void releaseSurface();
-    void renderFull(const TelemetrySnapshot& snap, const AppConfig& cfg, float w, float h);
-    void renderCompact(const TelemetrySnapshot& snap, const AppConfig& cfg, float w, float h);
+
+    static void renderFull(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush,
+                           const d2d::FontPack& fonts, const TelemetrySnapshot& snap,
+                           const AppConfig& cfg, float ox, float oy, float w, float h);
+    static void renderCompact(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush,
+                              const d2d::FontPack& fonts, const TelemetrySnapshot& snap,
+                              const AppConfig& cfg, float ox, float oy, float w, float h);
 
     HWND hwnd_ = nullptr;
     bool visible_ = false;

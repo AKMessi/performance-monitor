@@ -109,6 +109,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int nCmdShow) {
     bool selfTest = false;
     bool dumpText = false;
     bool elevatedLaunch = false;
+    bool overlayOnly = false;
     std::string dumpJsonPath;
     std::wstring screenshotPrefix;
 
@@ -124,6 +125,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int nCmdShow) {
             dumpJsonPath = pm::wideToUtf8(argv[++i]);
         } else if (arg == L"--screenshot" && i + 1 < argc) {
             screenshotPrefix = argv[++i];
+        } else if (arg == L"--overlay") {
+            overlayOnly = true;
         } else if (arg == L"--elevated") {
             elevatedLaunch = true;
         }
@@ -150,12 +153,15 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int nCmdShow) {
 
     pm::AppConfig config;
     config.load();
+    if (overlayOnly) {
+        config.overlayEnabled = true;
+    }
 
     pm::TelemetryEngine engine;
     engine.start(config.pollIntervalMs);
 
     pm::DashboardWindow dashboard(engine, config);
-    if (!dashboard.create(hInst, nCmdShow)) {
+    if (!dashboard.create(hInst, overlayOnly ? SW_HIDE : nCmdShow)) {
         engine.stop();
         if (hMutex) CloseHandle(hMutex);
         CoUninitialize();
@@ -193,9 +199,24 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int nCmdShow) {
         pumpMs(100);
         dashboard.captureToPng(screenshotPrefix + L"_processes.png");
 
+        dashboard.switchTab(pm::DashboardTab::HudOverlay);
+        pumpMs(100);
+        dashboard.captureToPng(screenshotPrefix + L"_hudtab.png");
+
         dashboard.switchTab(pm::DashboardTab::Settings);
         pumpMs(100);
         dashboard.captureToPng(screenshotPrefix + L"_settings.png");
+
+        // Also capture actual standalone per-pixel alpha HUD overlay modes!
+        pm::AppConfig hudFullCfg = config;
+        hudFullCfg.overlayCompact = false;
+        hudFullCfg.overlayMetricsMask = pm::HUD_PRESET_ALL;
+        dashboard.captureOverlayToPng(screenshotPrefix + L"_hud_full.png", hudFullCfg);
+
+        pm::AppConfig hudCompactCfg = config;
+        hudCompactCfg.overlayCompact = true;
+        hudCompactCfg.overlayMetricsMask = pm::HUD_PRESET_GAMING;
+        dashboard.captureOverlayToPng(screenshotPrefix + L"_hud_compact.png", hudCompactCfg);
     } else {
         exitCode = dashboard.runMessageLoop();
     }

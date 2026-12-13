@@ -18,13 +18,15 @@ Grab the single standalone **`PulseMon.exe`** from [GitHub Releases](https://git
 | **Storage & Drives** | Direct `IOCTL_STORAGE_QUERY_PROPERTY` (`StorageDeviceTemperatureProperty`, `StorageDeviceProperty`) + PDH `PhysicalDisk` | Per-drive Model, Bus Type (`NVMe`/`SATA`/`USB`), Capacity, Live Read/Write MB/s, Active %, IOPS, Latency (ms), Queue Depth, **Bare-Metal Drive Temperature (°C)** |
 | **Network & System** | 64-bit Kernel `GetIfTable2` (`iphlpapi.dll`), Async ICMP Ping (`IcmpSendEcho`), `PowerGetActiveScheme`, Battery IOCTLs, `NtQuerySystemInformation(SystemProcessInformation)` | Live Down/Up Mbps & MB/s, Link Speed, Packet Errors, Live Ping (ms), Active Power Plan, Laptop Battery Watts & Wear %, Live Sortable Top Processes |
 
-## Built-In In-Game HUD Overlay & Hotkeys
+## Built-In Customizable In-Game HUD Overlay & Hotkeys
 
-PulseMon includes a hardware-rendered, per-pixel alpha, click-through **In-Game HUD Overlay** (Full Card with live frametime graph or Compact Strip):
+PulseMon includes a featherweight, per-pixel alpha, click-through **In-Game HUD Overlay** with **15 independently toggleable metrics**, **4 one-click presets** (`Minimal FPS`, `Gaming Pro`, `Thermal & Power`, `Full Bare-Metal`), **Full Card** or **Compact Horizontal Bar** modes, adjustable transparency, and a **live 1:1 WYSIWYG preview** inside the **HUD Overlay** tab:
 
-- **`Ctrl + Shift + O`** — Toggle In-Game HUD Overlay
+- **Selectable Metrics**: Game FPS & Frametime, 1% / 0.1% Lows & P99, Live Frametime Oscilloscope, GPU Load & Temp, GPU Hotspot Temp, GPU Core/Mem Clocks, GPU Power/Voltage/Fan, Dedicated VRAM, CPU Load & Temp, CPU Boost Clocks, CPU Package Power, Per-Core Mini Bars, RAM Usage, Disk Read/Write I/O, and Network Speed & Ping.
+- **`Ctrl + Shift + O`** — Toggle Click-Through HUD Overlay
 - **`Ctrl + Shift + P`** — Cycle HUD Screen Corner (TL / TR / BL / BR) & Compact Bar mode
 - **`Ctrl + Shift + R`** — Start / Stop Frametime Benchmark CSV recording (saved to `Documents\PulseMon_Bench_*.csv`)
+- **`PulseMon.exe --overlay`** — Launch directly into ultra-lightweight **HUD-Only + System Tray** mode without opening the dashboard window.
 
 > **Tip for Full Kernel ETW Game FPS**: Click **⚡ Elevate ETW** inside PulseMon (or run as Administrator) to enable real-time Kernel ETW tracing across all DirectX 9/10/11/12, Vulkan, and OpenGL games without injecting any hooks.
 

@@ -13,7 +13,7 @@
 #include <cmath>
 
 #ifndef PULSEMON_VERSION_STR
-#define PULSEMON_VERSION_STR "1.0.0"
+#define PULSEMON_VERSION_STR "1.0.1"
 #endif
 
 namespace pm {

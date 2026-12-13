@@ -870,16 +870,19 @@ void DashboardWindow::drawOverviewTab(float w, float h, const TelemetrySnapshot&
                 kv(L"Driver", utf8ToWide(g.driverVersion.empty() ? g.vendor : g.driverVersion), theme::kTextSecondary);
             }
 
-            // Dedicated VRAM Progress Bar
+            // Dedicated VRAM / Unified GPU Memory Progress Bar
             float vy = r.top + 148.0f;
-            std::wstring vramStr = L"VRAM  " + theme::fmtBytesGB(g.vramDedicatedUsed) + L" / " + theme::fmtBytesGB(g.vramDedicatedTotal);
+            std::wstring vramLabel = g.isUnifiedMemory ? L"GPU Mem  " : L"VRAM  ";
+            std::wstring vramStr = vramLabel + theme::fmtBytesGB(g.effectiveVramUsed()) + L" / " + theme::fmtBytesGB(g.effectiveVramTotal());
             d2d::drawText(rt_, brush_, fonts_.smallTxt, vramStr, D2D1::RectF(r.left + 14.0f, vy, r.right - 95.0f, vy + 18.0f), theme::kTextPrimary);
             d2d::drawText(rt_, brush_, fonts_.monoSmall, fmtPct(g.vramUsedPct), D2D1::RectF(r.right - 90.0f, vy, r.right - 14.0f, vy + 18.0f),
                           theme::kAccentGpu, DWRITE_TEXT_ALIGNMENT_TRAILING);
             d2d::drawProgressBar(rt_, brush_, D2D1::RectF(r.left + 14.0f, vy + 21.0f, r.right - 14.0f, vy + 31.0f),
                                  g.vramUsedPct, theme::loadColor(g.vramUsedPct, theme::kAccentGpu), theme::rgba(0x0B1018));
 
-            std::wstring sharedStr = L"Shared GPU Mem: " + theme::fmtBytesGB(g.vramSharedUsed) +
+            std::wstring sharedStr = (g.isUnifiedMemory
+                ? L"Unified Memory (UMA)"
+                : (L"Shared GPU Mem: " + theme::fmtBytesGB(g.vramSharedUsed))) +
                                      L"  ·  3D " + fmtPct0(g.engine3dPct) +
                                      L"  Copy " + fmtPct0(g.engineCopyPct) +
                                      L"  Dec " + fmtPct0(g.engineDecodePct);
@@ -1233,9 +1236,15 @@ void DashboardWindow::drawGpusHardwareTab(float w, float h, const TelemetrySnaps
                       g.usagePct, g.engine3dPct, g.engineCopyPct, g.engineDecodePct, g.engineEncodePct);
         line(L"Utilization", buf, theme::kAccentGpu);
 
-        std::wstring vram = theme::fmtBytesGB(g.vramDedicatedUsed) + L" / " + theme::fmtBytesGB(g.vramDedicatedTotal) +
-                            L" (" + fmtPct(g.vramUsedPct) + L")  |  Shared " + theme::fmtBytesGB(g.vramSharedUsed);
-        line(L"Video Memory", vram, theme::kTextPrimary);
+        if (g.isUnifiedMemory) {
+            std::wstring vram = theme::fmtBytesGB(g.effectiveVramUsed()) + L" / " + theme::fmtBytesGB(g.effectiveVramTotal()) +
+                                L" (" + fmtPct(g.vramUsedPct) + L")  [Unified UMA]";
+            line(L"GPU Memory", vram, theme::kTextPrimary);
+        } else {
+            std::wstring vram = theme::fmtBytesGB(g.vramDedicatedUsed) + L" / " + theme::fmtBytesGB(g.vramDedicatedTotal) +
+                                L" (" + fmtPct(g.vramUsedPct) + L")  |  Shared " + theme::fmtBytesGB(g.vramSharedUsed);
+            line(L"Video Memory", vram, theme::kTextPrimary);
+        }
 
         if (g.hasCoreClock || g.hasMemClock) {
             std::swprintf(buf, 128, L"Core %.0f MHz  ·  Memory %.0f MHz",
@@ -1678,11 +1687,17 @@ void DashboardWindow::drawHudOverlayTab(float w, float h, const TelemetrySnapsho
 
         // Row B: Opacity + RTSS Exclusive-Fullscreen Sync
         d2d::drawText(rt_, brush_, fonts_.smallTxt, L"Opacity", D2D1::RectF(r.left + 16.0f, cy, r.left + 72.0f, cy + 28.0f), theme::kTextSecondary);
-        const uint8_t alphas[] = { 175, 210, 230, 248 };
-        const wchar_t* aLbls[] = { L"68%", L"82%", L"90%", L"97%" };
+        const uint8_t alphas[] = { 175, 210, 238, 250 };
+        const wchar_t* aLbls[] = { L"68%", L"82%", L"93%", L"98%" };
+        int closestAlphaIdx = 2;
+        int closestAlphaDiff = 999;
+        for (int i = 0; i < 4; ++i) {
+            int diff = std::abs(static_cast<int>(config_.overlayAlpha) - static_cast<int>(alphas[i]));
+            if (diff < closestAlphaDiff) { closestAlphaDiff = diff; closestAlphaIdx = i; }
+        }
         for (int i = 0; i < 4; ++i) {
             uint8_t a = alphas[i];
-            bool act = (std::abs(static_cast<int>(config_.overlayAlpha) - static_cast<int>(a)) <= 12);
+            bool act = (i == closestAlphaIdx);
             pillBtn(r.left + 76.0f + i * 58.0f, cy, 52.0f, aLbls[i], act, "h_a_" + std::to_string(i), [this, a]() {
                 config_.overlayAlpha = a; config_.save(); applyOverlayState();
             });

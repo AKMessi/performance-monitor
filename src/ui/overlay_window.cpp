@@ -44,8 +44,12 @@ std::vector<CompactSeg> buildCompactSegments(const TelemetrySnapshot& snap, cons
                 segs.push_back({ L"LOW", buf, theme::kAccentFps, 128.0f });
             }
         } else {
-            std::swprintf(buf, 128, L"-- (%.0fHz)", snap.fps.displayRefreshHz);
-            segs.push_back({ L"FPS", buf, theme::kAccentFps, 102.0f });
+            if (snap.fps.etwAccessDenied) {
+                segs.push_back({ L"FPS", L"Admin Req", theme::kAccentWarn, 108.0f });
+            } else {
+                std::swprintf(buf, 128, L"-- (%.0fHz)", snap.fps.displayRefreshHz);
+                segs.push_back({ L"FPS", buf, theme::kAccentFps, 102.0f });
+            }
         }
     }
 
@@ -80,8 +84,8 @@ std::vector<CompactSeg> buildCompactSegments(const TelemetrySnapshot& snap, cons
     if (hasGpu && cfg.hasHudMetric(HUD_VRAM)) {
         const auto& g = snap.gpus[snap.primaryGpuIndex];
         std::swprintf(buf, 128, L"%.1f/%.1fG",
-                      static_cast<double>(g.vramDedicatedUsed) / (1024.0 * 1024.0 * 1024.0),
-                      static_cast<double>(g.vramDedicatedTotal) / (1024.0 * 1024.0 * 1024.0));
+                      static_cast<double>(g.effectiveVramUsed()) / (1024.0 * 1024.0 * 1024.0),
+                      static_cast<double>(g.effectiveVramTotal()) / (1024.0 * 1024.0 * 1024.0));
         segs.push_back({ L"VRM", buf, theme::rgba(0xC084FC), 102.0f });
     }
 
@@ -132,6 +136,26 @@ std::vector<CompactSeg> buildCompactSegments(const TelemetrySnapshot& snap, cons
     }
 
     return segs;
+}
+
+// Shared visibility predicates so measureSize() and renderFull() always stay 100% in sync
+// (automatically hiding empty "--" rows when a sensor is not exposed by the hardware driver).
+bool hudShowGpuLoadRow(const AppConfig& cfg) {
+    return cfg.hasHudMetric(HUD_GPU_LOAD_TEMP) || cfg.hasHudMetric(HUD_GPU_HOTSPOT);
+}
+bool hudShowGpuClockRow(const AppConfig& cfg, const GpuTelemetry& g) {
+    return cfg.hasHudMetric(HUD_GPU_CLOCKS) && (g.hasCoreClock || g.hasMemClock);
+}
+bool hudShowGpuPowerRow(const AppConfig& cfg, const GpuTelemetry& g) {
+    return cfg.hasHudMetric(HUD_GPU_POWER_FAN) && (g.hasPower || g.hasVoltage || g.hasFanRpm || g.hasFanPct);
+}
+bool hudShowCpuMainRow(const AppConfig& cfg, const CpuTelemetry& c) {
+    return cfg.hasHudMetric(HUD_CPU_LOAD_TEMP) || cfg.hasHudMetric(HUD_CPU_CLOCKS) ||
+           (cfg.hasHudMetric(HUD_CPU_POWER) && c.hasPower);
+}
+bool hudShowCpuPowerSubRow(const AppConfig& cfg, const CpuTelemetry& c) {
+    return cfg.hasHudMetric(HUD_CPU_LOAD_TEMP) && cfg.hasHudMetric(HUD_CPU_CLOCKS) &&
+           cfg.hasHudMetric(HUD_CPU_POWER) && c.hasPower;
 }
 
 float queryMonitorDpi(HMONITOR hMon) {
@@ -606,7 +630,7 @@ void OverlayWindow::syncRtssOsd(const TelemetrySnapshot& snap, const AppConfig& 
                     oss << "GPU " << std::setprecision(0) << g.usagePct << "%";
                     if (g.hasTempEdge) oss << " " << (cfg.useFahrenheit ? (g.tempEdgeC * 9.0 / 5.0 + 32.0) : g.tempEdgeC) << (cfg.useFahrenheit ? "F" : "C");
                     if (cfg.hasHudMetric(HUD_GPU_POWER_FAN) && g.hasPower) oss << " " << g.powerW << "W";
-                    if (cfg.hasHudMetric(HUD_VRAM)) oss << " VRAM " << std::setprecision(1) << (g.vramDedicatedUsed / (1024.0 * 1024.0 * 1024.0)) << "G";
+                    if (cfg.hasHudMetric(HUD_VRAM)) oss << " VRAM " << std::setprecision(1) << (g.effectiveVramUsed() / (1024.0 * 1024.0 * 1024.0)) << "G";
                     oss << "\n";
                 }
             }
@@ -679,17 +703,18 @@ void OverlayWindow::measureSize(const TelemetrySnapshot& snap, const AppConfig& 
 
     const bool hasGpu = (snap.primaryGpuIndex >= 0 && snap.primaryGpuIndex < static_cast<int>(snap.gpus.size()));
     if (hasGpu) {
-        if (cfg.hasHudMetric(HUD_GPU_LOAD_TEMP) || cfg.hasHudMetric(HUD_GPU_HOTSPOT)) h += 22.0f;
-        if (cfg.hasHudMetric(HUD_GPU_CLOCKS)) h += 20.0f;
-        if (cfg.hasHudMetric(HUD_GPU_POWER_FAN)) h += 20.0f;
+        const auto& g = snap.gpus[snap.primaryGpuIndex];
+        if (hudShowGpuLoadRow(cfg)) h += 22.0f;
+        if (hudShowGpuClockRow(cfg, g)) h += 20.0f;
+        if (hudShowGpuPowerRow(cfg, g)) h += 20.0f;
         if (cfg.hasHudMetric(HUD_VRAM)) h += 22.0f;
     }
 
-    if (cfg.hasHudMetric(HUD_CPU_LOAD_TEMP) || cfg.hasHudMetric(HUD_CPU_CLOCKS) || cfg.hasHudMetric(HUD_CPU_POWER)) {
+    if (hudShowCpuMainRow(cfg, snap.cpu)) {
         h += 22.0f;
-        if (cfg.hasHudMetric(HUD_CPU_CLOCKS) && cfg.hasHudMetric(HUD_CPU_POWER)) h += 20.0f;
+        if (hudShowCpuPowerSubRow(cfg, snap.cpu)) h += 20.0f;
     }
-    if (cfg.hasHudMetric(HUD_CPU_CORES)) h += 28.0f;
+    if (cfg.hasHudMetric(HUD_CPU_CORES) && !snap.cpu.cores.empty()) h += 28.0f;
     if (snap.npu.present && cfg.hasHudMetric(HUD_NPU)) h += 22.0f;
     if (cfg.hasHudMetric(HUD_RAM)) h += 22.0f;
     if (cfg.hasHudMetric(HUD_DISK)) h += 22.0f;
@@ -704,8 +729,8 @@ void OverlayWindow::renderCompact(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* b
                                   const AppConfig& cfg, float ox, float oy, float w, float h) {
     float bgAlpha = static_cast<float>(cfg.overlayAlpha) / 255.0f;
     D2D1_RECT_F card = D2D1::RectF(ox + 1.0f, oy + 1.0f, ox + w - 1.0f, oy + h - 1.0f);
-    D2D1_COLOR_F bg = theme::rgba(0x090D14, bgAlpha * 0.92f);
-    D2D1_COLOR_F brd = theme::rgba(0x2A3B54, bgAlpha);
+    D2D1_COLOR_F bg = theme::rgba(0x060A10, std::clamp(bgAlpha * 0.96f, 0.55f, 0.98f));
+    D2D1_COLOR_F brd = theme::rgba(0x324663, bgAlpha);
     d2d::drawRoundedCard(rt, brush, card, 8.0f, bg, brd, &theme::kAccentFps);
 
     auto segs = buildCompactSegments(snap, cfg);
@@ -728,23 +753,25 @@ void OverlayWindow::renderFull(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2
                                const AppConfig& cfg, float ox, float oy, float w, float h) {
     float bgAlpha = static_cast<float>(cfg.overlayAlpha) / 255.0f;
     D2D1_RECT_F card = D2D1::RectF(ox + 1.0f, oy + 1.0f, ox + w - 1.0f, oy + h - 1.0f);
-    D2D1_COLOR_F bg = theme::rgba(0x090D14, bgAlpha * 0.92f);
-    D2D1_COLOR_F brd = theme::rgba(0x283850, bgAlpha);
+    D2D1_COLOR_F bg = theme::rgba(0x060A10, std::clamp(bgAlpha * 0.96f, 0.55f, 0.98f));
+    D2D1_COLOR_F brd = theme::rgba(0x324663, bgAlpha);
     d2d::drawRoundedCard(rt, brush, card, 10.0f, bg, brd, &theme::kAccentFps);
 
+    const D2D1_COLOR_F kHudSubText = theme::rgba(0xCBD5E1);
     float y = oy + 8.0f;
     const float lx = ox + 12.0f;
     const float rx = ox + w - 12.0f;
     wchar_t buf[128];
 
     // Top compact HUD header
-    d2d::drawText(rt, brush, fonts.tiny, L"PULSEMON HUD", D2D1::RectF(lx, y, lx + 110.0f, y + 14.0f), theme::kTextSecondary);
+    d2d::drawText(rt, brush, fonts.tiny, L"PULSEMON HUD", D2D1::RectF(lx, y, lx + 110.0f, y + 14.0f), kHudSubText);
     if (snap.fps.benchmarkRecording) {
         std::swprintf(buf, 128, L"● REC %.0fs", snap.fps.benchmarkElapsedSec);
         d2d::drawText(rt, brush, fonts.tiny, buf, D2D1::RectF(lx + 110.0f, y, rx, y + 14.0f), theme::kAccentDanger, DWRITE_TEXT_ALIGNMENT_TRAILING);
     } else {
         std::wstring proc = utf8ToWide(snap.fps.active ? snap.fps.processName : snap.fps.source);
-        d2d::drawText(rt, brush, fonts.tiny, proc, D2D1::RectF(lx + 100.0f, y, rx, y + 14.0f), theme::kTextMuted, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        D2D1_COLOR_F stCol = snap.fps.active ? theme::kAccentFps : (snap.fps.etwAccessDenied ? theme::kAccentWarn : kHudSubText);
+        d2d::drawText(rt, brush, fonts.tiny, proc, D2D1::RectF(lx + 100.0f, y, rx, y + 14.0f), stCol, DWRITE_TEXT_ALIGNMENT_TRAILING);
     }
     y += 18.0f;
 
@@ -753,12 +780,12 @@ void OverlayWindow::renderFull(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2
         if (snap.fps.active) {
             std::swprintf(buf, 128, L"%.0f", snap.fps.fps);
             d2d::drawText(rt, brush, fonts.bigNum, buf, D2D1::RectF(lx, y, lx + 68.0f, y + 26.0f), theme::kAccentFps);
-            d2d::drawText(rt, brush, fonts.tiny, L"FPS", D2D1::RectF(lx + 68.0f, y + 8.0f, lx + 98.0f, y + 24.0f), theme::kTextSecondary);
+            d2d::drawText(rt, brush, fonts.tiny, L"FPS", D2D1::RectF(lx + 68.0f, y + 8.0f, lx + 98.0f, y + 24.0f), kHudSubText);
             std::swprintf(buf, 128, L"%.2f ms · %.0fHz", snap.fps.frametimeMs, snap.fps.displayRefreshHz);
             d2d::drawText(rt, brush, fonts.monoSmall, buf, D2D1::RectF(lx + 100.0f, y + 4.0f, rx, y + 24.0f), theme::kTextPrimary, DWRITE_TEXT_ALIGNMENT_TRAILING);
         } else {
             std::swprintf(buf, 128, L"%.0f Hz", snap.fps.displayRefreshHz);
-            d2d::drawText(rt, brush, fonts.medNum, L"FPS --", D2D1::RectF(lx, y, lx + 90.0f, y + 24.0f), theme::kTextMuted);
+            d2d::drawText(rt, brush, fonts.medNum, L"FPS --", D2D1::RectF(lx, y, lx + 90.0f, y + 24.0f), kHudSubText);
             d2d::drawText(rt, brush, fonts.monoSmall, buf, D2D1::RectF(lx + 90.0f, y + 2.0f, rx, y + 22.0f), theme::kAccentFps, DWRITE_TEXT_ALIGNMENT_TRAILING);
         }
         y += 28.0f;
@@ -772,11 +799,12 @@ void OverlayWindow::renderFull(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2
         } else {
             std::swprintf(buf, 128, L"1%% --  ·  0.1%% --  ·  P99 --");
         }
-        d2d::drawText(rt, brush, fonts.monoTiny, buf, D2D1::RectF(lx, y, rx, y + 16.0f), theme::kTextSecondary);
+        d2d::drawText(rt, brush, fonts.monoTiny, buf, D2D1::RectF(lx, y, rx, y + 16.0f),
+                      snap.fps.active ? theme::kTextPrimary : kHudSubText);
         y += 18.0f;
     }
 
-    // 3. Live Frametime Oscilloscope
+    // 3. Live Frametime Oscilloscope (ONLY real game frametimes — never misleading CPU history!)
     if (cfg.hasHudMetric(HUD_FRAMETIME_GRAPH)) {
         D2D1_RECT_F gr = D2D1::RectF(lx, y, rx, y + 36.0f);
         if (snap.fps.active && snap.fps.recentFrametimesMs.size() >= 2) {
@@ -786,12 +814,12 @@ void OverlayWindow::renderFull(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2
                                snap.fps.recentFrametimesMs.data(), snap.fps.recentFrametimesMs.size(),
                                0.0f, maxFt, theme::kAccentFps, false, avgFt * 2.0f);
         } else {
-            std::vector<float> tmp;
-            tmp.reserve(snap.cpuUsageHistory.size());
-            for (size_t i = 0; i < snap.cpuUsageHistory.size(); ++i) tmp.push_back(snap.cpuUsageHistory.at(i));
-            d2d::drawSparkline(factory, rt, brush, gr,
-                               tmp.empty() ? nullptr : tmp.data(), tmp.size(),
-                               0.0f, 100.0f, theme::kAccentCpu, false, 90.0f);
+            d2d::drawSparkline(factory, rt, brush, gr, nullptr, 0, 0.0f, 33.3f, theme::kAccentFps, false);
+            std::wstring hint = snap.fps.etwRunning
+                ? L"Waiting for 3D game frames..."
+                : (snap.fps.etwAccessDenied ? L"Run as Admin for Kernel ETW FPS" : L"No active 3D frame stream");
+            D2D1_COLOR_F hCol = snap.fps.etwAccessDenied ? theme::kAccentWarn : kHudSubText;
+            d2d::drawText(rt, brush, fonts.tiny, hint, gr, hCol, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
         y += 42.0f;
     }
@@ -801,7 +829,7 @@ void OverlayWindow::renderFull(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2
         rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(lx, y + 3.0f, lx + 3.0f, y + rowH - 5.0f), 1.5f, 1.5f), brush);
         d2d::drawText(rt, brush, fonts.labelBold, tag, D2D1::RectF(lx + 8.0f, y, lx + 46.0f, y + rowH - 2.0f), accent);
         d2d::drawText(rt, brush, fonts.monoSmall, col1, D2D1::RectF(lx + 48.0f, y, lx + 178.0f, y + rowH - 2.0f), theme::kTextPrimary);
-        d2d::drawText(rt, brush, fonts.monoSmall, col2, D2D1::RectF(lx + 150.0f, y, rx, y + rowH - 2.0f), theme::kTextSecondary, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        d2d::drawText(rt, brush, fonts.monoSmall, col2, D2D1::RectF(lx + 150.0f, y, rx, y + rowH - 2.0f), kHudSubText, DWRITE_TEXT_ALIGNMENT_TRAILING);
         y += rowH;
     };
 
@@ -809,11 +837,15 @@ void OverlayWindow::renderFull(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2
     if (snap.primaryGpuIndex >= 0 && snap.primaryGpuIndex < static_cast<int>(snap.gpus.size())) {
         const auto& g = snap.gpus[snap.primaryGpuIndex];
 
-        if (cfg.hasHudMetric(HUD_GPU_LOAD_TEMP) || cfg.hasHudMetric(HUD_GPU_HOTSPOT)) {
+        if (hudShowGpuLoadRow(cfg)) {
             std::wstring c1;
             if (cfg.hasHudMetric(HUD_GPU_LOAD_TEMP)) {
-                std::wstring gt = g.hasTempEdge ? theme::fmtTemp(g.tempEdgeC, cfg.useFahrenheit) : L"--";
-                std::swprintf(buf, 128, L"%3.0f%%  %ls", g.usagePct, gt.c_str());
+                if (g.hasTempEdge) {
+                    std::wstring gt = theme::fmtTemp(g.tempEdgeC, cfg.useFahrenheit);
+                    std::swprintf(buf, 128, L"%3.0f%%  %ls", g.usagePct, gt.c_str());
+                } else {
+                    std::swprintf(buf, 128, L"%3.0f%%", g.usagePct);
+                }
                 c1 = buf;
             } else {
                 c1 = g.hasTempEdge ? (L"Edge " + theme::fmtTemp(g.tempEdgeC, cfg.useFahrenheit)) : L"--";
@@ -830,13 +862,20 @@ void OverlayWindow::renderFull(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2
             drawRow(L"GPU", theme::kAccentGpu, c1, c2, 22.0f);
         }
 
-        if (cfg.hasHudMetric(HUD_GPU_CLOCKS)) {
-            std::wstring c1 = g.hasCoreClock ? (std::to_wstring(static_cast<int>(g.coreClockMhz)) + L" MHz Core") : L"--";
-            std::wstring c2 = g.hasMemClock  ? (std::to_wstring(static_cast<int>(g.memClockMhz)) + L" MHz Mem") : L"--";
+        if (hudShowGpuClockRow(cfg, g)) {
+            std::wstring c1, c2;
+            if (g.hasCoreClock && g.hasMemClock) {
+                c1 = std::to_wstring(static_cast<int>(g.coreClockMhz)) + L" MHz Core";
+                c2 = std::to_wstring(static_cast<int>(g.memClockMhz)) + L" MHz Mem";
+            } else if (g.hasCoreClock) {
+                c1 = std::to_wstring(static_cast<int>(g.coreClockMhz)) + L" MHz Core";
+            } else {
+                c1 = std::to_wstring(static_cast<int>(g.memClockMhz)) + L" MHz Mem";
+            }
             drawRow(L"CLK", theme::rgba(0xC084FC), c1, c2, 20.0f);
         }
 
-        if (cfg.hasHudMetric(HUD_GPU_POWER_FAN)) {
+        if (hudShowGpuPowerRow(cfg, g)) {
             std::wstring c1;
             if (g.hasPower && g.hasVoltage) {
                 std::swprintf(buf, 128, L"%.0f W · %.0f mV", g.powerW, g.voltageMv);
@@ -847,8 +886,6 @@ void OverlayWindow::renderFull(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2
             } else if (g.hasVoltage) {
                 std::swprintf(buf, 128, L"%.0f mV", g.voltageMv);
                 c1 = buf;
-            } else {
-                c1 = L"--";
             }
             std::wstring c2;
             if (g.hasFanRpm) {
@@ -857,16 +894,15 @@ void OverlayWindow::renderFull(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2
             } else if (g.hasFanPct) {
                 std::swprintf(buf, 128, L"Fan %.0f%%", g.fanPct);
                 c2 = buf;
-            } else {
-                c2 = L"Fan --";
             }
+            if (c1.empty()) { c1 = c2; c2.clear(); }
             drawRow(L"PWR", theme::rgba(0xE879F9), c1, c2, 20.0f);
         }
 
         if (cfg.hasHudMetric(HUD_VRAM)) {
             std::swprintf(buf, 128, L"%.2f / %.1f GB",
-                          static_cast<double>(g.vramDedicatedUsed) / (1024.0 * 1024.0 * 1024.0),
-                          static_cast<double>(g.vramDedicatedTotal) / (1024.0 * 1024.0 * 1024.0));
+                          static_cast<double>(g.effectiveVramUsed()) / (1024.0 * 1024.0 * 1024.0),
+                          static_cast<double>(g.effectiveVramTotal()) / (1024.0 * 1024.0 * 1024.0));
             wchar_t b2[32];
             std::swprintf(b2, 32, L"%.0f%%", g.vramUsedPct);
             drawRow(L"VRM", theme::rgba(0xA855F7), buf, b2, 22.0f);
@@ -874,23 +910,25 @@ void OverlayWindow::renderFull(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2
     }
 
     // 5. CPU Section
-    if (cfg.hasHudMetric(HUD_CPU_LOAD_TEMP) || cfg.hasHudMetric(HUD_CPU_CLOCKS) || cfg.hasHudMetric(HUD_CPU_POWER)) {
+    if (hudShowCpuMainRow(cfg, snap.cpu)) {
         const bool showClk = cfg.hasHudMetric(HUD_CPU_CLOCKS);
-        const bool showPwr = cfg.hasHudMetric(HUD_CPU_POWER);
+        const bool showPwr = cfg.hasHudMetric(HUD_CPU_POWER) && snap.cpu.hasPower;
         const bool showLT  = cfg.hasHudMetric(HUD_CPU_LOAD_TEMP);
 
         std::wstring c1, c2;
         if (showLT) {
-            std::wstring ct = snap.cpu.hasTemp ? theme::fmtTemp(snap.cpu.tempC, cfg.useFahrenheit) : L"--";
-            std::swprintf(buf, 128, L"%3.0f%%  %ls", snap.cpu.totalUsagePct, ct.c_str());
+            if (snap.cpu.hasTemp) {
+                std::wstring ct = theme::fmtTemp(snap.cpu.tempC, cfg.useFahrenheit);
+                std::swprintf(buf, 128, L"%3.0f%%  %ls", snap.cpu.totalUsagePct, ct.c_str());
+            } else {
+                std::swprintf(buf, 128, L"%3.0f%%", snap.cpu.totalUsagePct);
+            }
             c1 = buf;
-            if (showClk && !showPwr) {
+            if (showClk) {
                 std::swprintf(buf, 128, L"%.2f GHz", snap.cpu.avgClockMhz / 1000.0);
                 c2 = buf;
-            } else if (!showClk && showPwr) {
-                c2 = snap.cpu.hasPower ? ([&]() { std::swprintf(buf, 128, L"%.1f W", snap.cpu.packagePowerW); return std::wstring(buf); })() : L"-- W";
-            } else if (showClk && showPwr) {
-                std::swprintf(buf, 128, L"%.2f GHz", snap.cpu.avgClockMhz / 1000.0);
+            } else if (showPwr) {
+                std::swprintf(buf, 128, L"%.1f W", snap.cpu.packagePowerW);
                 c2 = buf;
             } else {
                 std::swprintf(buf, 128, L"DPC %.1f%%", snap.cpu.dpcPct);
@@ -898,10 +936,9 @@ void OverlayWindow::renderFull(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2
             }
             drawRow(L"CPU", theme::kAccentCpu, c1, c2, 22.0f);
 
-            if (showClk && showPwr) {
-                std::wstring p1 = snap.cpu.hasPower
-                    ? ([&]() { std::swprintf(buf, 128, L"Pkg %.1f W", snap.cpu.packagePowerW); return std::wstring(buf); })()
-                    : L"Pkg -- W";
+            if (hudShowCpuPowerSubRow(cfg, snap.cpu)) {
+                std::swprintf(buf, 128, L"Pkg %.1f W", snap.cpu.packagePowerW);
+                std::wstring p1 = buf;
                 std::swprintf(buf, 128, L"Peak %.2f GHz", snap.cpu.maxClockMhz / 1000.0);
                 drawRow(L"PWR", theme::rgba(0x7DD3FC), p1, buf, 20.0f);
             }
@@ -911,7 +948,8 @@ void OverlayWindow::renderFull(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2
                 c1 = buf;
             }
             if (showPwr) {
-                c2 = snap.cpu.hasPower ? ([&]() { std::swprintf(buf, 128, L"%.1f W", snap.cpu.packagePowerW); return std::wstring(buf); })() : L"-- W";
+                std::swprintf(buf, 128, L"%.1f W", snap.cpu.packagePowerW);
+                c2 = buf;
             }
             drawRow(L"CPU", theme::kAccentCpu, c1.empty() ? c2 : c1, c1.empty() ? L"" : c2, 22.0f);
         }

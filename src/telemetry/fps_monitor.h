@@ -29,6 +29,8 @@ private:
         std::string api;
         int64_t lastDxgiQpc = 0;
         int64_t lastD3d9Qpc = 0;
+        int64_t lastDxgkPresentQpc = 0;
+        int64_t lastDxgkHistQpc = 0;
         int64_t lastPresentQpc = 0;
         uint64_t totalFrames = 0;
         std::deque<std::pair<int64_t, float>> frames; // (qpcTimestamp, frametimeMs)

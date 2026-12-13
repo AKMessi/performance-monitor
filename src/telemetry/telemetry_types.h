@@ -13,7 +13,7 @@
 #include <cmath>
 
 #ifndef PULSEMON_VERSION_STR
-#define PULSEMON_VERSION_STR "1.0.4"
+#define PULSEMON_VERSION_STR "1.0.5"
 #endif
 
 namespace pm {
@@ -178,6 +178,7 @@ struct GpuTelemetry {
     int pciDevice = -1;
     int pciFunction = -1;
     bool isDiscrete = false;
+    bool isUnifiedMemory = false; // UMA iGPU (e.g. Snapdragon Adreno, Intel UHD/Iris) using shared system RAM
     bool isPrimary = false;
     std::string driverVersion;
     std::string backendName;     // "NVML", "AMD ADL2 PMLog", "Intel IGCL", "WDDM/DXGI"
@@ -196,6 +197,13 @@ struct GpuTelemetry {
     uint64_t vramSharedTotal = 0;
     uint64_t vramSharedUsed = 0;
     double vramUsedPct = 0.0;
+
+    uint64_t effectiveVramUsed() const {
+        return isUnifiedMemory ? (vramDedicatedUsed + vramSharedUsed) : vramDedicatedUsed;
+    }
+    uint64_t effectiveVramTotal() const {
+        return isUnifiedMemory ? (vramDedicatedTotal + vramSharedTotal) : vramDedicatedTotal;
+    }
 
     double coreClockMhz = 0.0;
     bool hasCoreClock = false;

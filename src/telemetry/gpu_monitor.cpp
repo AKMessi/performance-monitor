@@ -16,22 +16,41 @@ namespace pm {
 
 namespace {
 
-std::string vendorNameFromId(uint32_t vid) {
-    switch (vid) {
-        case 0x10DE: return "NVIDIA";
-        case 0x1002: return "AMD";
-        case 0x8086: return "Intel";
-        case 0x5143:
-        case 0x4D4F: return "Qualcomm";
-        case 0x106B: return "Apple";
-        case 0x1414: return "Microsoft";
-        default:     return "Unknown";
-    }
-}
-
 std::string toLower(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
+}
+
+std::string vendorNameFromIdOrName(uint32_t vid, const std::string& name) {
+    switch (vid) {
+        case 0x10DE: return "NVIDIA";
+        case 0x1002:
+        case 0x1022: return "AMD";
+        case 0x8086: return "Intel";
+        case 0x17CB:
+        case 0x5143:
+        case 0x4D4F:
+        case 0x4351:
+        case 0x4D4F4351:
+        case 0x51434F4D: return "Qualcomm";
+        case 0x106B: return "Apple";
+        case 0x1414: return "Microsoft";
+        default: break;
+    }
+    std::string l = toLower(name);
+    if (l.find("qualcomm") != std::string::npos || l.find("adreno") != std::string::npos || l.find("snapdragon") != std::string::npos)
+        return "Qualcomm";
+    if (l.find("nvidia") != std::string::npos || l.find("geforce") != std::string::npos ||
+        l.find("rtx") != std::string::npos || l.find("gtx") != std::string::npos || l.find("quadro") != std::string::npos)
+        return "NVIDIA";
+    if (l.find("amd") != std::string::npos || l.find("radeon") != std::string::npos)
+        return "AMD";
+    if (l.find("intel") != std::string::npos || l.find("iris") != std::string::npos ||
+        l.find("uhd") != std::string::npos || l.find("arc") != std::string::npos)
+        return "Intel";
+    if (l.find("apple") != std::string::npos) return "Apple";
+    if (l.find("microsoft") != std::string::npos) return "Microsoft";
+    return "GPU";
 }
 
 bool parseHexAfter(const std::string& s, const char* prefix, uint32_t& outVal) {
@@ -435,16 +454,23 @@ void GpuMonitor::initDxgi() {
         info.name = trimCopy(wideToUtf8(desc.Description));
         info.vendorId = desc.VendorId;
         info.deviceId = desc.DeviceId;
-        info.vendor = vendorNameFromId(desc.VendorId);
+        info.vendor = vendorNameFromIdOrName(desc.VendorId, info.name);
         info.luid = luid;
         info.vramDedicatedTotal = desc.DedicatedVideoMemory;
         info.vramSharedTotal = desc.SharedSystemMemory;
+        std::string lName = toLower(info.name);
+        bool isQualcomm = (info.vendor == "Qualcomm");
         info.isDiscrete = (desc.DedicatedVideoMemory >= 1536ULL * 1024ULL * 1024ULL) &&
-                          (desc.VendorId != 0x5143 && desc.VendorId != 0x4D4F) &&
-                          (info.name.find("Adreno") == std::string::npos) &&
-                          (info.name.find("Vega") == std::string::npos || desc.DedicatedVideoMemory >= 3500ULL * 1024ULL * 1024ULL) &&
-                          (info.name.find("UHD") == std::string::npos) &&
-                          (info.name.find("Iris") == std::string::npos);
+                          !isQualcomm &&
+                          (lName.find("adreno") == std::string::npos) &&
+                          (lName.find("vega") == std::string::npos || desc.DedicatedVideoMemory >= 3500ULL * 1024ULL * 1024ULL) &&
+                          (lName.find("uhd") == std::string::npos) &&
+                          (lName.find("iris") == std::string::npos);
+        // True Unified Memory (UMA) iGPUs (Qualcomm Adreno, Intel UHD/Iris/Arc iGPU) have a tiny <=512 MB carveout
+        // and allocate real game textures/buffers in SharedSystemMemory.
+        info.isUnifiedMemory = (!info.isDiscrete &&
+                                desc.DedicatedVideoMemory <= 512ULL * 1024ULL * 1024ULL &&
+                                desc.SharedSystemMemory >= 1024ULL * 1024ULL * 1024ULL);
         info.backendName = "WDDM/DXGI";
 
         uint32_t key = (desc.VendorId << 16) | (desc.DeviceId & 0xFFFF);
@@ -1094,6 +1120,12 @@ void GpuMonitor::sample(std::vector<GpuTelemetry>& outGpus, int& primaryIndex, B
                 g.vramDedicatedBudget = localInfo.Budget;
                 if (g.vramDedicatedUsed == 0) g.vramDedicatedUsed = localInfo.CurrentUsage;
             }
+            if (g.isUnifiedMemory) {
+                DXGI_QUERY_VIDEO_MEMORY_INFO nonLocalInfo{};
+                if (SUCCEEDED(entry.adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &nonLocalInfo))) {
+                    if (g.vramSharedUsed == 0) g.vramSharedUsed = nonLocalInfo.CurrentUsage;
+                }
+            }
         }
         outGpus.push_back(std::move(g));
     }
@@ -1106,12 +1138,14 @@ void GpuMonitor::sample(std::vector<GpuTelemetry>& outGpus, int& primaryIndex, B
     sampleAdl(outGpus);
     sampleIgcl(outGpus);
 
-    // Finalize VRAM percentage & backend summary
+    // Finalize VRAM percentage & backend summary (using unified GPU memory for UMA adapters!)
     std::set<std::string> backends;
     for (auto& g : outGpus) {
-        if (g.vramDedicatedTotal > 0) {
+        uint64_t effUsed  = g.effectiveVramUsed();
+        uint64_t effTotal = g.effectiveVramTotal();
+        if (effTotal > 0) {
             g.vramUsedPct = std::clamp(
-                100.0 * static_cast<double>(g.vramDedicatedUsed) / static_cast<double>(g.vramDedicatedTotal),
+                100.0 * static_cast<double>(effUsed) / static_cast<double>(effTotal),
                 0.0, 100.0);
         }
         backends.insert(g.backendName);

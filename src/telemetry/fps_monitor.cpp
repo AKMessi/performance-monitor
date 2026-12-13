@@ -9,6 +9,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <cwchar>
 #include <ctime>
 #include <iomanip>
 #include <sstream>
@@ -39,11 +40,14 @@ bool guidEqual(const GUID& a, const GUID& b) {
 }
 
 bool isIgnoredShellProcess(const std::string& lowerName) {
+    if (lowerName.rfind("pulsemon", 0) == 0) return true;
     static const char* kIgnored[] = {
         "dwm.exe", "csrss.exe", "explorer.exe", "pulsemon.exe",
         "startmenuexperiencehost.exe", "searchhost.exe", "shellexperiencehost.exe",
         "textinputhost.exe", "lockapp.exe", "widgets.exe", "applicationframehost.exe",
-        "sihost.exe", "taskhostw.exe", "systemsettings.exe"
+        "sihost.exe", "taskhostw.exe", "systemsettings.exe",
+        "gamebar.exe", "xboxgamebar.exe", "gamebarftserver.exe",
+        "rtss.exe", "nvcontainer.exe", "nvidia overlay.exe"
     };
     for (const char* ig : kIgnored) {
         if (lowerName == ig) return true;
@@ -155,9 +159,13 @@ void WINAPI FpsMonitor::etwEventCallback(void* eventRecordPtr) {
             s_instance->onPresentEvent(pid, ts, 2);
         }
     } else if (guidEqual(prov, kGuidDxgKrnl)) {
-        // DxgKrnl Present (184) covers Vulkan, OpenGL, and fallback DX
+        // DxgKrnl Present (184) covers Vulkan/OpenGL/DX; PresentHistory (171) & Detailed (215) are separate deduplicated fallbacks
         if (id == 184) {
             s_instance->onPresentEvent(pid, ts, 3);
+        } else if (id == 171) {
+            s_instance->onPresentEvent(pid, ts, 4);
+        } else if (id == 215) {
+            s_instance->onPresentEvent(pid, ts, 5);
         }
     }
 }
@@ -171,8 +179,8 @@ void FpsMonitor::etwThreadMain() {
     props->Wnode.ClientContext = 1; // Hardware QPC clock!
     props->LogFileMode = EVENT_TRACE_REAL_TIME_MODE;
     props->BufferSize = 64;
-    props->MinimumBuffers = 4;
-    props->MaximumBuffers = 16;
+    props->MinimumBuffers = 8;
+    props->MaximumBuffers = 32;
     props->FlushTimer = 1;
     props->LoggerNameOffset = sizeof(EVENT_TRACE_PROPERTIES);
 
@@ -185,8 +193,8 @@ void FpsMonitor::etwThreadMain() {
     props->Wnode.ClientContext = 1; // Hardware QPC
     props->LogFileMode = EVENT_TRACE_REAL_TIME_MODE;
     props->BufferSize = 64;
-    props->MinimumBuffers = 4;
-    props->MaximumBuffers = 16;
+    props->MinimumBuffers = 8;
+    props->MaximumBuffers = 32;
     props->FlushTimer = 1;
     props->LoggerNameOffset = sizeof(EVENT_TRACE_PROPERTIES);
 
@@ -295,7 +303,21 @@ void FpsMonitor::onPresentEvent(uint32_t pid, int64_t qpcTimestamp, int apiKind)
         if (recent > 0 && (qpcTimestamp - recent) < qpcFreq_) {
             return; // Already counted by DXGI/D3D9!
         }
+        stream.lastDxgkPresentQpc = qpcTimestamp;
         stream.api = "DxgKrnl (VK/GL/DX)";
+    } else if (apiKind == 4) {
+        int64_t recent = std::max({ stream.lastDxgiQpc, stream.lastD3d9Qpc, stream.lastDxgkPresentQpc });
+        if (recent > 0 && (qpcTimestamp - recent) < qpcFreq_) {
+            return; // Already counted by DXGI/D3D9/DxgKrnl Present!
+        }
+        stream.lastDxgkHistQpc = qpcTimestamp;
+        stream.api = "DxgKrnl Flip";
+    } else if (apiKind == 5) {
+        int64_t recent = std::max({ stream.lastDxgiQpc, stream.lastD3d9Qpc, stream.lastDxgkPresentQpc, stream.lastDxgkHistQpc });
+        if (recent > 0 && (qpcTimestamp - recent) < qpcFreq_) {
+            return; // Already counted by DXGI/D3D9/DxgKrnl Present/PresentHistory!
+        }
+        stream.api = "DxgKrnl Flip";
     }
 
     if (stream.lastPresentQpc > 0 && qpcTimestamp > stream.lastPresentQpc) {
@@ -482,7 +504,18 @@ void FpsMonitor::sample(FpsTelemetry& out, BareMetalStatus& status) {
     // 1. Primary: Kernel ETW PresentMon-grade stream
     if (out.etwRunning) {
         DWORD fgPid = 0;
-        if (HWND fg = GetForegroundWindow()) GetWindowThreadProcessId(fg, &fgPid);
+        if (HWND fg = GetForegroundWindow()) {
+            GetWindowThreadProcessId(fg, &fgPid);
+            // Resolve real UWP / Microsoft Store / Xbox App child CoreWindow PID behind ApplicationFrameHost
+            wchar_t cls[64] = {};
+            if (GetClassNameW(fg, cls, 64) > 0 && std::wcscmp(cls, L"ApplicationFrameWindow") == 0) {
+                if (HWND core = FindWindowExW(fg, nullptr, L"Windows.UI.Core.CoreWindow", nullptr)) {
+                    DWORD corePid = 0;
+                    GetWindowThreadProcessId(core, &corePid);
+                    if (corePid != 0) fgPid = corePid;
+                }
+            }
+        }
 
         std::lock_guard<std::mutex> lock(mutex_);
 
@@ -614,10 +647,10 @@ void FpsMonitor::sample(FpsTelemetry& out, BareMetalStatus& status) {
     // 3. Idle / Non-Admin status
     out.active = false;
     if (out.etwRunning) {
-        out.source = "ETW Ready (Waiting for Game)";
-        out.processName = "No active 3D app";
+        out.source = "ETW Ready";
+        out.processName = "Waiting for 3D game";
     } else if (out.etwAccessDenied) {
-        out.source = "Elevate for Kernel ETW FPS";
+        out.source = "Run as Admin (ETW FPS)";
         out.processName = "Run as Admin for all games";
     } else {
         out.source = "Standby";

@@ -312,10 +312,13 @@ bool TelemetryEngine::exportSnapshotJson(const std::string& filePath) const {
     for (size_t i = 0; i < s.gpus.size(); ++i) {
         const auto& g = s.gpus[i];
         f << "    {\"name\":\"" << jsonEscape(g.name)
+          << "\",\"vendor\":\"" << jsonEscape(g.vendor)
           << "\",\"backend\":\"" << jsonEscape(g.backendName)
-          << "\",\"usage_pct\":" << g.usagePct
-          << ",\"vram_used_mb\":" << (static_cast<double>(g.vramDedicatedUsed) / (1024.0 * 1024.0))
-          << ",\"vram_total_mb\":" << (static_cast<double>(g.vramDedicatedTotal) / (1024.0 * 1024.0))
+          << "\",\"is_unified_memory\":" << (g.isUnifiedMemory ? "true" : "false")
+          << ",\"usage_pct\":" << g.usagePct
+          << ",\"vram_used_mb\":" << (static_cast<double>(g.effectiveVramUsed()) / (1024.0 * 1024.0))
+          << ",\"vram_total_mb\":" << (static_cast<double>(g.effectiveVramTotal()) / (1024.0 * 1024.0))
+          << ",\"vram_shared_used_mb\":" << (static_cast<double>(g.vramSharedUsed) / (1024.0 * 1024.0))
           << ",\"core_mhz\":" << (g.hasCoreClock ? g.coreClockMhz : -1.0)
           << ",\"mem_mhz\":" << (g.hasMemClock ? g.memClockMhz : -1.0)
           << ",\"temp_edge_c\":" << (g.hasTempEdge ? g.tempEdgeC : -1.0)

@@ -102,8 +102,12 @@ std::string toLowerCopy(std::string s) {
 
 std::string vendorFromIdOrName(uint32_t vid, const std::string& name) {
     switch (vid) {
+        case 0x17CB:
         case 0x5143:
-        case 0x4D4F: return "Qualcomm";
+        case 0x4D4F:
+        case 0x4351:
+        case 0x4D4F4351:
+        case 0x51434F4D: return "Qualcomm";
         case 0x8086: return "Intel";
         case 0x1002:
         case 0x1022: return "AMD";

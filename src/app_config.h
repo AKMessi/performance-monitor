@@ -51,7 +51,7 @@ struct AppConfig {
     int overlayCorner = 0;       // 0=TL, 1=TR, 2=BL, 3=BR
     bool overlayCompact = false;
     uint32_t overlayMetricsMask = HUD_PRESET_GAMING;
-    uint8_t overlayAlpha = 225;  // 160..245
+    uint8_t overlayAlpha = 238;  // 160..248 (crisp high contrast over bright game UI)
     bool overlayRtssSync = true; // Auto-sync to RTSS OSD if running (for legacy Exclusive Fullscreen)
     bool alwaysOnTop = false;
     bool minimizeToTray = true;
@@ -102,7 +102,7 @@ struct AppConfig {
             } catch (...) {}
         }
         if (pollIntervalMs < 200 || pollIntervalMs > 5000) pollIntervalMs = 500;
-        if (overlayAlpha < 120) overlayAlpha = 225;
+        if (overlayAlpha < 120) overlayAlpha = 238;
         if (overlayMetricsMask == 0) overlayMetricsMask = HUD_PRESET_GAMING;
     }
 

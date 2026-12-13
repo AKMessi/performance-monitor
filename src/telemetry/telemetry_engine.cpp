@@ -127,6 +127,7 @@ void TelemetryEngine::workerMain() {
     cpuMon_.init(hw);
     sensors_.init(hw);
     gpuMon_.init();
+    npuMon_.init();
     storageMon_.init();
     netMon_.init();
     procMon_.init(hw.logicalCores);
@@ -144,6 +145,7 @@ void TelemetryEngine::workerMain() {
     RingBuffer<float, kHistoryLength> gpuUsageHist;
     RingBuffer<float, kHistoryLength> gpuTempHist;
     RingBuffer<float, kHistoryLength> vramUsedHist;
+    RingBuffer<float, kHistoryLength> npuUsageHist;
     RingBuffer<float, kHistoryLength> memUsedHist;
     RingBuffer<float, kHistoryLength> fpsHist;
     RingBuffer<float, kHistoryLength> diskHist;
@@ -171,6 +173,7 @@ void TelemetryEngine::workerMain() {
 
         int autoPrimaryGpu = 0;
         gpuMon_.sample(next.gpus, autoPrimaryGpu, next.status);
+        npuMon_.sample(next.npu, next.status);
 
         // AMD APU monolithic silicon bridge:
         // On AMD APUs (e.g., Ryzen 3200G/5600G/8700G), the integrated Radeon GPU sits on the exact same
@@ -223,6 +226,7 @@ void TelemetryEngine::workerMain() {
             gpuTempHist.push(0.0f);
             vramUsedHist.push(0.0f);
         }
+        npuUsageHist.push(next.npu.present ? static_cast<float>(next.npu.usagePct) : 0.0f);
         memUsedHist.push(static_cast<float>(next.mem.usedPct));
         fpsHist.push(static_cast<float>(next.fps.fps));
         diskHist.push(static_cast<float>(next.storage.totalReadMBs + next.storage.totalWriteMBs));
@@ -235,6 +239,7 @@ void TelemetryEngine::workerMain() {
         next.gpuUsageHistory = gpuUsageHist;
         next.gpuTempHistory = gpuTempHist;
         next.vramUsedPctHistory = vramUsedHist;
+        next.npuUsageHistory = npuUsageHist;
         next.memUsedPctHistory = memUsedHist;
         next.fpsHistory = fpsHist;
         next.diskThroughputHistory = diskHist;
@@ -320,10 +325,26 @@ bool TelemetryEngine::exportSnapshotJson(const std::string& filePath) const {
           << "}" << (i + 1 < s.gpus.size() ? "," : "") << "\n";
     }
     f << "  ],\n";
+    f << "  \"npu\": {\n";
+    f << "    \"present\": " << (s.npu.present ? "true" : "false") << ",\n";
+    f << "    \"name\": \"" << jsonEscape(s.npu.name) << "\",\n";
+    f << "    \"vendor\": \"" << jsonEscape(s.npu.vendor) << "\",\n";
+    f << "    \"backend\": \"" << jsonEscape(s.npu.backendName) << "\",\n";
+    f << "    \"usage_pct\": " << s.npu.usagePct << ",\n";
+    f << "    \"mem_used_mb\": " << (static_cast<double>(s.npu.memUsedBytes) / (1024.0 * 1024.0)) << ",\n";
+    f << "    \"nodes\": " << s.npu.nodeCount << "\n";
+    f << "  },\n";
     f << "  \"memory\": {\n";
     f << "    \"used_gb\": " << (static_cast<double>(s.mem.usedPhysical) / (1024.0 * 1024.0 * 1024.0)) << ",\n";
     f << "    \"total_gb\": " << (static_cast<double>(s.mem.totalPhysical) / (1024.0 * 1024.0 * 1024.0)) << ",\n";
     f << "    \"used_pct\": " << s.mem.usedPct << "\n";
+    f << "  },\n";
+    f << "  \"network\": {\n";
+    f << "    \"adapter\": \"" << jsonEscape(s.net.adapterName) << "\",\n";
+    f << "    \"download_mbps\": " << s.net.downloadMbps << ",\n";
+    f << "    \"upload_mbps\": " << s.net.uploadMbps << ",\n";
+    f << "    \"link_speed_mbps\": " << (static_cast<double>(s.net.linkSpeedBps) / 1e6) << ",\n";
+    f << "    \"ping_ms\": " << (s.net.hasPing ? s.net.pingMs : -1.0) << "\n";
     f << "  },\n";
     f << "  \"fps\": {\n";
     f << "    \"active\": " << (s.fps.active ? "true" : "false") << ",\n";

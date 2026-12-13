@@ -20,6 +20,7 @@ $sources = @(
     "src/telemetry/baremetal_sensors.cpp",
     "src/telemetry/memory_monitor.cpp",
     "src/telemetry/gpu_monitor.cpp",
+    "src/telemetry/npu_monitor.cpp",
     "src/telemetry/fps_monitor.cpp",
     "src/telemetry/storage_monitor.cpp",
     "src/telemetry/network_monitor.cpp",
@@ -57,17 +58,23 @@ if ($gpp) {
     $jobs = @()
     $objs = @()
 
+    # Find newest header timestamp so any .h struct change automatically rebuilds affected .o files
+    $newestHeaderTime = [DateTime]::MinValue
+    Get-ChildItem -Recurse "src" -Filter "*.h" | ForEach-Object {
+        if ($_.LastWriteTimeUtc -gt $newestHeaderTime) { $newestHeaderTime = $_.LastWriteTimeUtc }
+    }
+
     foreach ($src in $sources) {
         $base = ($src -replace '[\\/]', '_') -replace '\.cpp$', '.o'
         $obj = "build/obj/$base"
         $objs += $obj
 
-        # Skip up-to-date objects unless Clean
+        # Skip up-to-date objects unless Clean or any header/source changed
         $needCompile = $Clean -or -not (Test-Path $obj)
         if (-not $needCompile) {
             $objTime = (Get-Item $obj).LastWriteTimeUtc
             $srcTime = (Get-Item $src).LastWriteTimeUtc
-            if ($srcTime -gt $objTime) { $needCompile = $true }
+            if ($srcTime -gt $objTime -or $newestHeaderTime -gt $objTime) { $needCompile = $true }
         }
         if (-not $needCompile) { continue }
 

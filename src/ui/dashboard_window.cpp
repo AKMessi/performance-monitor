@@ -563,6 +563,7 @@ void DashboardWindow::drawOverviewTab(float w, float h, const TelemetrySnapshot&
         std::string gpuStr = (!s.gpus.empty() && s.primaryGpuIndex < static_cast<int>(s.gpus.size()))
             ? s.gpus[s.primaryGpuIndex].name : "No GPU";
         std::string banner = s.hw.cpuBrand + "   ·   " + gpuStr;
+        if (s.npu.present) banner += "   ·   " + s.npu.name;
         if (!s.hw.ramSummary.empty()) banner += "   ·   " + s.hw.ramSummary;
         banner += "   ·   " + s.hw.osName + " (" + s.hw.osBuild + ")";
 
@@ -773,8 +774,8 @@ void DashboardWindow::drawOverviewTab(float w, float h, const TelemetrySnapshot&
         D2D1_RECT_F r = D2D1::RectF(x, y, x + colW, y + row1H);
         d2d::drawRoundedCard(rt_, brush_, r, 10.0f, theme::kBgCard, theme::kBorder, &theme::kAccentGpu);
 
-        d2d::drawText(rt_, brush_, fonts_.title, L"GPU & VRAM",
-                      D2D1::RectF(r.left + 14.0f, r.top + 10.0f, r.left + 125.0f, r.top + 30.0f), theme::kTextPrimary);
+        d2d::drawText(rt_, brush_, fonts_.title, s.npu.present ? L"GPU, VRAM & AI NPU" : L"GPU & VRAM",
+                      D2D1::RectF(r.left + 14.0f, r.top + 10.0f, r.left + 175.0f, r.top + 30.0f), theme::kTextPrimary);
 
         // GPU Switcher Pills if multiple GPUs detected (e.g., RX 6400 + Vega 8!)
         if (s.gpus.size() > 1) {
@@ -885,9 +886,25 @@ void DashboardWindow::drawOverviewTab(float w, float h, const TelemetrySnapshot&
             d2d::drawText(rt_, brush_, fonts_.monoTiny, sharedStr,
                           D2D1::RectF(r.left + 14.0f, vy + 34.0f, r.right - 14.0f, vy + 50.0f), theme::kTextMuted);
 
-            // GPU Sparkline
+            // Auto-detected AI NPU live bar (only shown on NPU-equipped systems like Snapdragon X / Core Ultra / Ryzen AI!)
             float sy = vy + 54.0f;
-            if (r.bottom - sy > 42.0f) {
+            if (s.npu.present) {
+                D2D1_RECT_F npuR = D2D1::RectF(r.left + 14.0f, sy, r.right - 14.0f, sy + 28.0f);
+                d2d::drawRoundedCard(rt_, brush_, npuR, 6.0f, theme::rgba(0x1B1325), theme::rgba(0xEC4899, 0.55f));
+                d2d::drawText(rt_, brush_, fonts_.tiny, L"NPU", D2D1::RectF(npuR.left + 8.0f, npuR.top, npuR.left + 38.0f, npuR.bottom), theme::kAccentNpu);
+                d2d::drawText(rt_, brush_, fonts_.smallTxt, utf8ToWide(s.npu.name),
+                              D2D1::RectF(npuR.left + 38.0f, npuR.top, npuR.right - 120.0f, npuR.bottom), theme::kTextPrimary);
+                wchar_t nbuf[64];
+                std::swprintf(nbuf, 64, L"%.0f%% · %ls", s.npu.usagePct, theme::fmtBytesGB(s.npu.memUsedBytes).c_str());
+                d2d::drawText(rt_, brush_, fonts_.monoSmall, nbuf,
+                              D2D1::RectF(npuR.right - 125.0f, npuR.top, npuR.right - 8.0f, npuR.bottom),
+                              theme::kAccentNpu, DWRITE_TEXT_ALIGNMENT_TRAILING);
+                addHit(npuR, "ov_npu", [this]() { activeTab_ = DashboardTab::GpusHardware; });
+                sy += 34.0f;
+            }
+
+            // GPU Sparkline
+            if (r.bottom - sy > 36.0f) {
                 auto hist = ringToVec(s.gpuUsageHistory);
                 d2d::drawSparkline(d2dFactory_, rt_, brush_,
                                    D2D1::RectF(r.left + 14.0f, sy, r.right - 14.0f, r.bottom - 14.0f),
@@ -1187,10 +1204,10 @@ void DashboardWindow::drawGpusHardwareTab(float w, float h, const TelemetrySnaps
     const float pad = 16.0f;
     float y = 66.0f;
 
-    // Top Row: All Detected GPUs side-by-side
+    // Top Row: All Detected GPUs + Auto-Detected NPU side-by-side
     float gpuH = 260.0f;
-    size_t nGpu = std::max<size_t>(1, s.gpus.size());
-    float gw = (w - pad * 2.0f - 14.0f * (nGpu - 1)) / static_cast<float>(nGpu);
+    size_t nCards = std::max<size_t>(1, s.gpus.size() + (s.npu.present ? 1 : 0));
+    float gw = (w - pad * 2.0f - 14.0f * (nCards - 1)) / static_cast<float>(nCards);
 
     for (size_t i = 0; i < s.gpus.size(); ++i) {
         const auto& g = s.gpus[i];
@@ -1264,6 +1281,49 @@ void DashboardWindow::drawGpusHardwareTab(float w, float h, const TelemetrySnaps
         if (!g.throttleReason.empty()) {
             line(L"Throttle State", utf8ToWide(g.throttleReason),
                  g.throttleReason == "None" ? theme::kAccentFps : theme::kAccentDanger);
+        }
+    }
+
+    // Auto-detected NPU Card (Qualcomm Hexagon / Intel AI Boost / AMD Ryzen AI)
+    if (s.npu.present) {
+        float nx = pad + static_cast<float>(s.gpus.size()) * (gw + 14.0f);
+        D2D1_RECT_F r = D2D1::RectF(nx, y, nx + gw, y + gpuH);
+        d2d::drawRoundedCard(rt_, brush_, r, 10.0f, theme::kBgCard, theme::kBorder, &theme::kAccentNpu);
+
+        std::wstring hdr = L"AI NPU — " + utf8ToWide(s.npu.name);
+        d2d::drawText(rt_, brush_, fonts_.title, hdr, D2D1::RectF(r.left + 14.0f, r.top + 10.0f, r.right - 125.0f, r.top + 30.0f), theme::kTextPrimary);
+        d2d::drawChip(rt_, brush_, fonts_.tiny, D2D1::RectF(r.right - 120.0f, r.top + 10.0f, r.right - 12.0f, r.top + 28.0f),
+                      utf8ToWide(s.npu.backendName), theme::rgba(0x2D1225), theme::kAccentNpu, theme::kAccentNpu);
+
+        float cy = r.top + 38.0f;
+        wchar_t buf[128];
+        auto nline = [&](const wchar_t* k, const std::wstring& v, const D2D1_COLOR_F& vc) {
+            d2d::drawText(rt_, brush_, fonts_.smallTxt, k, D2D1::RectF(r.left + 14.0f, cy, r.left + 130.0f, cy + 20.0f), theme::kTextSecondary);
+            d2d::drawText(rt_, brush_, fonts_.monoSmall, v, D2D1::RectF(r.left + 125.0f, cy, r.right - 14.0f, cy + 20.0f), vc, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            cy += 21.0f;
+        };
+
+        std::swprintf(buf, 128, L"%.1f%%", s.npu.usagePct);
+        nline(L"NPU Utilization", buf, theme::kAccentNpu);
+
+        std::wstring nmem = theme::fmtBytesGB(s.npu.memUsedBytes);
+        if (s.npu.memTotalBytes > 0) nmem += L" / " + theme::fmtBytesGB(s.npu.memTotalBytes);
+        nline(L"NPU Memory", nmem, theme::kTextPrimary);
+
+        std::swprintf(buf, 128, L"%u Nodes · %u Segments", s.npu.nodeCount, s.npu.segmentCount);
+        nline(L"MCDM Topology", buf, theme::kAccentCpu);
+
+        std::swprintf(buf, 128, L"VEN_%04X DEV_%04X · %hs", s.npu.vendorId, s.npu.deviceId,
+                      s.npu.driverVersion.empty() ? s.npu.vendor.c_str() : s.npu.driverVersion.c_str());
+        nline(L"Hardware / Driver", buf, theme::kTextMuted);
+
+        cy += 6.0f;
+        if (r.bottom - cy > 44.0f) {
+            auto nhist = ringToVec(s.npuUsageHistory);
+            d2d::drawSparkline(d2dFactory_, rt_, brush_,
+                               D2D1::RectF(r.left + 14.0f, cy, r.right - 14.0f, r.bottom - 12.0f),
+                               nhist.empty() ? nullptr : nhist.data(), nhist.size(),
+                               0.0f, 100.0f, theme::kAccentNpu, true, 90.0f);
         }
     }
 
@@ -1541,7 +1601,8 @@ void DashboardWindow::drawHudOverlayTab(float w, float h, const TelemetrySnapsho
             { HUD_CPU_CORES,       L"Per-Core Mini Bars",    "m_cores", theme::kAccentCpu },
             { HUD_RAM,             L"System RAM Usage",      "m_ram",   theme::kAccentMem },
             { HUD_DISK,            L"Disk Read / Write I/O", "m_disk",  theme::kAccentStorage },
-            { HUD_NETWORK,         L"Network Speed & Ping",  "m_net",   theme::kAccentNet }
+            { HUD_NETWORK,         L"Network Speed & Ping",  "m_net",   theme::kAccentNet },
+            { HUD_NPU,             L"AI NPU Load (Auto)",    "m_npu",   theme::kAccentNpu }
         };
 
         const int cols = 3;
@@ -1677,9 +1738,9 @@ void DashboardWindow::drawHudOverlayTab(float w, float h, const TelemetrySnapsho
 
         // Footer metadata pill
         int enabledCount = 0;
-        for (int b = 0; b < 15; ++b) if (config_.overlayMetricsMask & (1u << b)) ++enabledCount;
+        for (int b = 0; b < 16; ++b) if (config_.overlayMetricsMask & (1u << b)) ++enabledCount;
         wchar_t meta[128];
-        std::swprintf(meta, 128, L"Size: %d × %d px  ·  %d / 15 Metrics Active  ·  Click-Through · Always On Top",
+        std::swprintf(meta, 128, L"Size: %d × %d px  ·  %d / 16 Metrics Active  ·  Click-Through · Always On Top",
                       hudW, hudH, enabledCount);
         d2d::drawText(rt_, brush_, fonts_.monoSmall, meta,
                       D2D1::RectF(r.left + 16.0f, r.bottom - 44.0f, r.right - 16.0f, r.bottom - 14.0f),
@@ -1849,6 +1910,7 @@ void DashboardWindow::drawSettingsTab(float w, float h, const TelemetrySnapshot&
         diagRow(L"NTAPI Kernel Timers",  s.status.ntapiOk,      s.status.ntapiOk ? L"ACTIVE (ntdll)" : L"FALLBACK");
         diagRow(L"Hardware APERF/MPERF", s.status.aperfMperfOk, s.status.aperfMperfOk ? L"ACTIVE (Boost MHz)" : L"PowerProf");
         diagRow(L"GPU Bare-Metal",       !s.gpus.empty(),       utf8ToWide(s.status.gpuBackends));
+        diagRow(L"AI NPU Accelerator",   s.npu.present,         s.npu.present ? utf8ToWide(s.npu.name) : L"Not Present on System");
         diagRow(L"Kernel ETW Game FPS",  s.status.etwFpsOk,     s.status.etwFpsOk ? L"ACTIVE (DX/VK/GL)" : L"Run Admin to Enable");
         diagRow(L"RTSS Shared Memory",   s.status.rtssShmFound, s.status.rtssShmFound ? L"CONNECTED" : L"Not Running");
         diagRow(L"Windows EMI RAPL",     s.status.emiRaplOk,    s.status.emiRaplOk ? L"ACTIVE (Watts)" : L"Not Exposed by CPU");

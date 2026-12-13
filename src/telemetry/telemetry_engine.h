@@ -6,6 +6,7 @@
 #include "telemetry/baremetal_sensors.h"
 #include "telemetry/memory_monitor.h"
 #include "telemetry/gpu_monitor.h"
+#include "telemetry/npu_monitor.h"
 #include "telemetry/fps_monitor.h"
 #include "telemetry/storage_monitor.h"
 #include "telemetry/network_monitor.h"
@@ -54,6 +55,7 @@ private:
     BareMetalSensors sensors_;
     MemoryMonitor memMon_;
     GpuMonitor gpuMon_;
+    NpuMonitor npuMon_;
     FpsMonitor fpsMon_;
     StorageMonitor storageMon_;
     NetworkMonitor netMon_;

@@ -71,6 +71,13 @@ int runSelfTestAndDump(bool verboseDump, const std::string& dumpJsonPath) {
                         g.hasPower ? g.powerW : 0.0,
                         g.hasFanRpm ? g.fanRpm : 0.0);
         }
+        if (s.npu.present) {
+            std::printf("NPU:         %s [%s] | Load=%.1f%% | Mem=%.1fMB | Nodes=%u\n",
+                        s.npu.name.c_str(), s.npu.backendName.c_str(), s.npu.usagePct,
+                        static_cast<double>(s.npu.memUsedBytes) / (1024.0 * 1024.0), s.npu.nodeCount);
+        } else {
+            std::printf("NPU:         Not Present\n");
+        }
         std::printf("Memory:      %.2f / %.2f GB (%.1f%%) | Commit %.2f / %.2f GB\n",
                     static_cast<double>(s.mem.usedPhysical) / (1024.0 * 1024.0 * 1024.0),
                     static_cast<double>(s.mem.totalPhysical) / (1024.0 * 1024.0 * 1024.0),

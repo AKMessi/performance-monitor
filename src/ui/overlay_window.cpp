@@ -109,6 +109,12 @@ std::vector<CompactSeg> buildCompactSegments(const TelemetrySnapshot& snap, cons
         segs.push_back({ L"RAM", buf, theme::kAccentMem, 102.0f });
     }
 
+    if (snap.npu.present && cfg.hasHudMetric(HUD_NPU)) {
+        std::swprintf(buf, 128, L"%.0f%% %.0fM", snap.npu.usagePct,
+                      static_cast<double>(snap.npu.memUsedBytes) / (1024.0 * 1024.0));
+        segs.push_back({ L"NPU", buf, theme::kAccentNpu, 102.0f });
+    }
+
     if (cfg.hasHudMetric(HUD_DISK)) {
         std::swprintf(buf, 128, L"%.0fMB/s", snap.storage.totalReadMBs + snap.storage.totalWriteMBs);
         segs.push_back({ L"DSK", buf, theme::kAccentStorage, 92.0f });
@@ -259,6 +265,7 @@ void OverlayWindow::measureSize(const TelemetrySnapshot& snap, const AppConfig& 
         if (cfg.hasHudMetric(HUD_CPU_CLOCKS) && cfg.hasHudMetric(HUD_CPU_POWER)) h += 20.0f;
     }
     if (cfg.hasHudMetric(HUD_CPU_CORES)) h += 28.0f;
+    if (snap.npu.present && cfg.hasHudMetric(HUD_NPU)) h += 22.0f;
     if (cfg.hasHudMetric(HUD_RAM)) h += 22.0f;
     if (cfg.hasHudMetric(HUD_DISK)) h += 22.0f;
     if (cfg.hasHudMetric(HUD_NETWORK)) h += 22.0f;
@@ -507,6 +514,12 @@ void OverlayWindow::renderFull(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2
             rt->FillRectangle(D2D1::RectF(x, barTop + barH - fh, x + barW, barTop + barH), brush);
         }
         y += 28.0f;
+    }
+
+    // 6b. AI NPU Row (auto-shown whenever NPU hardware is detected and toggled ON)
+    if (snap.npu.present && cfg.hasHudMetric(HUD_NPU)) {
+        std::swprintf(buf, 128, L"%3.0f%%  %ls", snap.npu.usagePct, theme::fmtBytesGB(snap.npu.memUsedBytes).c_str());
+        drawRow(L"NPU", theme::kAccentNpu, buf, utf8ToWide(snap.npu.vendor), 22.0f);
     }
 
     // 7. RAM Row

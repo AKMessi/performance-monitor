@@ -13,7 +13,7 @@
 #include <cmath>
 
 #ifndef PULSEMON_VERSION_STR
-#define PULSEMON_VERSION_STR "1.0.2"
+#define PULSEMON_VERSION_STR "1.0.3"
 #endif
 
 namespace pm {
@@ -227,6 +227,23 @@ struct GpuTelemetry {
     std::string throttleReason;  // "None", "Thermal", "Power", "Voltage"
 };
 
+struct NpuTelemetry {
+    bool present = false;
+    std::string name;            // e.g. "Qualcomm(R) Hexagon(TM) NPU", "Intel(R) AI Boost", "AMD IPU"
+    std::string vendor;          // "Qualcomm", "Intel", "AMD", etc.
+    uint32_t vendorId = 0;
+    uint32_t deviceId = 0;
+    uint64_t luid = 0;
+    std::string driverVersion;
+    std::string backendName;     // "DXCore MCDM", "ComputeAccelerator"
+    uint32_t nodeCount = 0;
+    uint32_t segmentCount = 0;
+    double usagePct = 0.0;       // 0..100% live NPU utilization
+    uint64_t memUsedBytes = 0;   // Live NPU resident/shared memory used
+    uint64_t memTotalBytes = 0;  // NPU memory budget
+    double memUsedPct = 0.0;
+};
+
 struct FpsTelemetry {
     bool active = false;
     bool etwRunning = false;
@@ -350,6 +367,7 @@ struct BareMetalStatus {
     bool hwinfoShmFound = false;
     bool lhmWmiFound = false;
     bool pawnIoDetected = false;
+    bool npuDetected = false;
     std::string gpuBackends;
 };
 
@@ -364,6 +382,7 @@ struct TelemetrySnapshot {
     CpuTelemetry cpu;
     std::vector<GpuTelemetry> gpus;
     int primaryGpuIndex = 0;
+    NpuTelemetry npu;
     FpsTelemetry fps;
     MemoryTelemetry mem;
     StorageTelemetry storage;
@@ -378,6 +397,7 @@ struct TelemetrySnapshot {
     RingBuffer<float, kHistoryLength> gpuUsageHistory;
     RingBuffer<float, kHistoryLength> gpuTempHistory;
     RingBuffer<float, kHistoryLength> vramUsedPctHistory;
+    RingBuffer<float, kHistoryLength> npuUsageHistory;
     RingBuffer<float, kHistoryLength> memUsedPctHistory;
     RingBuffer<float, kHistoryLength> fpsHistory;
     RingBuffer<float, kHistoryLength> diskThroughputHistory;

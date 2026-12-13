@@ -145,12 +145,13 @@ jobs:
             - **`PulseMon-arm64.exe`** — Native ARM64 for Windows on ARM (Qualcomm Snapdragon X Elite / X Plus, Surface ARM, Parallels / VMware Windows 11 ARM64)
             - **`SHA256SUMS.txt`** — Checksums for both binaries
 
-            ### What's New in v1.0.2
-            - **Native Windows ARM64 Support (`PulseMon-arm64.exe`)**: Dedicated native ARM64 build with native ARM64 SoC/ISA detection (`ARMv8`, `NEON`, `AES/SHA`, `CRC32`, `LSE`, `DotProd`, `SVE`), SMBIOS Type 4 fallback, Qualcomm Adreno / Apple Silicon GPU recognition, and native ARM64 CI self-test verification.
-            - **Universal Windows 10/11 Compatibility**: Dynamic `SetProcessDpiAwarenessContext` resolution + Win10 1809–1909 dark titlebar fallback + universal `processorArchitecture="*"` manifest.
+            ### What's New in v1.0.3
+            - **Fixed Windows ARM64 Wi-Fi / Network Throughput Accuracy**: Replaced single-source `HardwareInterface`-filtered `GetIfTable2` with a triple-verified bare-metal network engine: `GetBestInterface` default internet route detection + dual `GetIfTable2Ex(MibIfTableNormal + MibIfTableRaw)` (bypasses stalled Qualcomm FastConnect / NetAdapterCx / WDI / NDIS filter counters) + Task Manager PDH (`\Network Interface(*)` & `\Network Adapter(*)`) fusion without double-counting, plus unknown link-speed guarding.
+            - **Auto-Detected AI NPU Monitoring (Qualcomm Hexagon / Intel AI Boost / AMD Ryzen AI)**: Automatically detects MCDM NPU accelerators via `DXCore` (`DXCORE_HARDWARE_TYPE_ATTRIBUTE_NPU` / `D3D12_GENERIC_ML` / `D3D12_CORE_COMPUTE`) + SetupAPI `ComputeAccelerator`, and reads live NPU utilization % & resident memory directly from kernel `gdi32!D3DKMTQueryStatistics` (`NODE` + `SEGMENT`) cross-verified with PDH LUID counters. Automatically surfaces in **Overview**, **GPUs & HW** (with live NPU sparkline), **Settings Diagnostics**, JSON dumps, and as selectable metric #16 in the **HUD Overlay** — while staying 100% hidden on PCs without an NPU.
 
             ### Core Highlights
-            - **Customizable Click-Through In-Game HUD Overlay**: 15 toggleable metrics, 4 one-click presets (`Minimal FPS`, `Gaming Pro`, `Thermal & Power`, `Full Bare-Metal`), Full Card & Compact Strip modes, live 1:1 preview tab, `--overlay` HUD-only mode, and global hotkeys (`Ctrl+Shift+O` / `Ctrl+Shift+P` / `Ctrl+Shift+R`).
+            - **Native x64 & ARM64 Builds**: Zero-dependency static-CRT native builds for both Intel/AMD (`PulseMon-x64.exe`) and Windows on ARM64 (`PulseMon-arm64.exe`).
+            - **Customizable Click-Through In-Game HUD Overlay**: 16 toggleable metrics (including Auto-NPU), 4 one-click presets (`Minimal FPS`, `Gaming Pro`, `Thermal & Power`, `Full Bare-Metal`), Full Card & Compact Strip modes, live 1:1 preview tab, `--overlay` HUD-only mode, and global hotkeys (`Ctrl+Shift+O` / `Ctrl+Shift+P` / `Ctrl+Shift+R`).
             - **Kernel ETW Game FPS & Frame Pacing**: Zero-injection DXGI/D3D9/DxgKrnl ETW + RTSS SHM + 1% / 0.1% Lows + live oscilloscope + CSV benchmark logging.
             - **Bare-Metal CPU, Multi-GPU, Memory, Storage & Network**: `CPUID`/ARM64 + `SMBIOS` DDR MT/s + `NTAPI` per-core usage + kernel `APERF/MPERF` live boost clocks + `EMI RAPL` / `HWiNFO` / `LHM` / `APU Die` sensors + `NVML` / `AMD ADL2` / `Intel IGCL` / `WDDM` + NVMe SMART temperatures + 64-bit network & ping.
           files: |

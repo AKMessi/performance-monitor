@@ -36,6 +36,7 @@ constexpr D2D1_COLOR_F kTextMuted     = rgba(0x64748B);
 constexpr D2D1_COLOR_F kAccentFps     = rgba(0x10E88A); // Electric Emerald
 constexpr D2D1_COLOR_F kAccentCpu     = rgba(0x38BDF8); // Cyber Cyan
 constexpr D2D1_COLOR_F kAccentGpu     = rgba(0xA855F7); // Vivid Violet
+constexpr D2D1_COLOR_F kAccentNpu     = rgba(0xEC4899); // Electric AI Rose
 constexpr D2D1_COLOR_F kAccentMem     = rgba(0xF59E0B); // Warm Amber
 constexpr D2D1_COLOR_F kAccentStorage = rgba(0x14B8A6); // Teal
 constexpr D2D1_COLOR_F kAccentNet     = rgba(0x818CF8); // Indigo

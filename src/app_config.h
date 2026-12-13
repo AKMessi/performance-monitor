@@ -33,14 +33,15 @@ enum OverlayMetricFlag : uint32_t {
     HUD_RAM             = 1u << 12,  // System RAM Used / Total GB
     HUD_DISK            = 1u << 13,  // Storage Read / Write MB/s
     HUD_NETWORK         = 1u << 14,  // Network Mbps & Live Ping (ms)
+    HUD_NPU             = 1u << 15,  // AI NPU Utilization & Memory (auto-shown if NPU present)
 
     HUD_PRESET_MINIMAL  = HUD_FPS | HUD_FPS_LOWS,
     HUD_PRESET_GAMING   = HUD_FPS | HUD_FPS_LOWS | HUD_FRAMETIME_GRAPH |
                           HUD_GPU_LOAD_TEMP | HUD_GPU_CLOCKS | HUD_VRAM |
-                          HUD_CPU_LOAD_TEMP | HUD_CPU_CLOCKS | HUD_RAM,
+                          HUD_CPU_LOAD_TEMP | HUD_CPU_CLOCKS | HUD_RAM | HUD_NPU,
     HUD_PRESET_THERMAL  = HUD_GPU_LOAD_TEMP | HUD_GPU_HOTSPOT | HUD_GPU_POWER_FAN |
                           HUD_CPU_LOAD_TEMP | HUD_CPU_POWER | HUD_CPU_CLOCKS,
-    HUD_PRESET_ALL      = (1u << 15) - 1u
+    HUD_PRESET_ALL      = (1u << 16) - 1u
 };
 
 struct AppConfig {

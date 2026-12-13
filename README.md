@@ -44,9 +44,9 @@ PulseMon.exe --self-test                  # Automated smoke test (exit code 0 on
 # Output: dist\PulseMon.exe
 ```
 
-### CMake (Visual Studio 2022 / Static CRT)
+### CMake (MSVC Static CRT)
 ```powershell
-cmake -B build -G "Visual Studio 17 2022" -A x64
+cmake -B build -A x64
 cmake --build build --config Release
 ```
 

@@ -4,10 +4,15 @@
 #include <cstdio>
 #include <cwchar>
 #include <cmath>
+#include <cstring>
 #include <algorithm>
+#include <sstream>
+#include <iomanip>
 #include <vector>
 
 namespace pm {
+
+OverlayWindow* OverlayWindow::s_instance = nullptr;
 
 namespace {
 
@@ -129,6 +134,45 @@ std::vector<CompactSeg> buildCompactSegments(const TelemetrySnapshot& snap, cons
     return segs;
 }
 
+float queryMonitorDpi(HMONITOR hMon) {
+    if (hMon) {
+        static HMODULE shcore = LoadLibraryW(L"shcore.dll");
+        if (shcore) {
+            using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+            static auto fn = reinterpret_cast<GetDpiForMonitorFn>(GetProcAddress(shcore, "GetDpiForMonitor"));
+            if (fn) {
+                UINT dpiX = 96, dpiY = 96;
+                if (SUCCEEDED(fn(hMon, 0 /*MDT_EFFECTIVE_DPI*/, &dpiX, &dpiY)) && dpiX >= 72 && dpiX <= 480) {
+                    return static_cast<float>(dpiX);
+                }
+            }
+        }
+    }
+    HDC dc = GetDC(nullptr);
+    int dpi = dc ? GetDeviceCaps(dc, LOGPIXELSX) : 96;
+    if (dc) ReleaseDC(nullptr, dc);
+    return (dpi >= 72 && dpi <= 480) ? static_cast<float>(dpi) : 96.0f;
+}
+
+// Minimal RTSS Shared Memory v2 layout for optional Exclusive-Fullscreen OSD sync
+#pragma pack(push, 4)
+struct RtssOsdEntry {
+    char szOSD[256];
+    char szOSDOwner[32];
+};
+struct RtssSharedMemHeader {
+    DWORD dwSignature;
+    DWORD dwVersion;
+    DWORD dwAppEntrySize;
+    DWORD dwAppArrOffset;
+    DWORD dwAppArrSize;
+    DWORD dwOSDEntrySize;
+    DWORD dwOSDArrOffset;
+    DWORD dwOSDArrSize;
+    DWORD dwOSDFrame;
+};
+#pragma pack(pop)
+
 } // namespace
 
 OverlayWindow::~OverlayWindow() {
@@ -138,10 +182,218 @@ OverlayWindow::~OverlayWindow() {
 LRESULT CALLBACK OverlayWindow::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_NCHITTEST) return HTTRANSPARENT;
     if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    if (msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED) {
+        if (s_instance) {
+            s_instance->needsRecreate_ = true;
+            s_instance->lastX_ = -99999;
+            s_instance->ensureTopmost();
+        }
+        return 0;
+    }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+void CALLBACK OverlayWindow::winEventProc(HWINEVENTHOOK, DWORD event, HWND hwnd,
+                                          LONG, LONG, DWORD, DWORD) {
+    if (event == EVENT_SYSTEM_FOREGROUND && s_instance && s_instance->visible_ && hwnd != s_instance->hwnd_) {
+        // Re-assert overlay above any newly focused Borderless / Fullscreen Optimizations game window!
+        s_instance->ensureTopmost();
+    }
+}
+
+bool OverlayWindow::initDirectComposition() {
+    dcompDll_ = LoadLibraryW(L"dcomp.dll");
+    if (!dcompDll_) return false;
+
+    using DCompCreateFn = HRESULT(WINAPI*)(IDXGIDevice*, REFIID, void**);
+    auto dcompCreate = reinterpret_cast<DCompCreateFn>(GetProcAddress(dcompDll_, "DCompositionCreateDevice"));
+    if (!dcompCreate) {
+        FreeLibrary(dcompDll_);
+        dcompDll_ = nullptr;
+        return false;
+    }
+
+    D3D_FEATURE_LEVEL flOut{};
+    const D3D_FEATURE_LEVEL fls[] = {
+        D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
+        D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0
+    };
+    UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
+                                   fls, ARRAYSIZE(fls), D3D11_SDK_VERSION,
+                                   &d3dDevice_, &flOut, nullptr);
+    if (FAILED(hr) || !d3dDevice_) {
+        releaseDirectComposition();
+        return false;
+    }
+
+    hr = d3dDevice_->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&dxgiDevice_));
+    if (FAILED(hr) || !dxgiDevice_) {
+        releaseDirectComposition();
+        return false;
+    }
+
+    hr = d2dFactory_->QueryInterface(__uuidof(ID2D1Factory1), reinterpret_cast<void**>(&d2dFactory1_));
+    if (FAILED(hr) || !d2dFactory1_) {
+        releaseDirectComposition();
+        return false;
+    }
+
+    hr = d2dFactory1_->CreateDevice(dxgiDevice_, &d2dDevice_);
+    if (FAILED(hr) || !d2dDevice_) {
+        releaseDirectComposition();
+        return false;
+    }
+
+    hr = d2dDevice_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &d2dCtx_);
+    if (FAILED(hr) || !d2dCtx_) {
+        releaseDirectComposition();
+        return false;
+    }
+    d2dCtx_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    d2dCtx_->CreateSolidColorBrush(theme::kTextPrimary, &dcompBrush_);
+
+    IDXGIAdapter* dxgiAdp = nullptr;
+    IDXGIFactory2* dxgiFac2 = nullptr;
+    if (SUCCEEDED(dxgiDevice_->GetAdapter(&dxgiAdp)) && dxgiAdp) {
+        dxgiAdp->GetParent(__uuidof(IDXGIFactory2), reinterpret_cast<void**>(&dxgiFac2));
+        dxgiAdp->Release();
+    }
+    if (!dxgiFac2) {
+        releaseDirectComposition();
+        return false;
+    }
+
+    DXGI_SWAP_CHAIN_DESC1 scDesc{};
+    scDesc.Width = 320;
+    scDesc.Height = 220;
+    scDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    scDesc.Stereo = FALSE;
+    scDesc.SampleDesc.Count = 1;
+    scDesc.SampleDesc.Quality = 0;
+    scDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    scDesc.BufferCount = 2;
+    scDesc.Scaling = DXGI_SCALING_STRETCH;
+    scDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    scDesc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+
+    hr = dxgiFac2->CreateSwapChainForComposition(dxgiDevice_, &scDesc, nullptr, &swapChain_);
+    dxgiFac2->Release();
+    if (FAILED(hr) || !swapChain_) {
+        releaseDirectComposition();
+        return false;
+    }
+
+    hr = dcompCreate(dxgiDevice_, __uuidof(IDCompositionDevice), reinterpret_cast<void**>(&dcompDevice_));
+    if (FAILED(hr) || !dcompDevice_) {
+        releaseDirectComposition();
+        return false;
+    }
+
+    hr = dcompDevice_->CreateTargetForHwnd(hwnd_, TRUE /*topmost visual*/, &dcompTarget_);
+    if (FAILED(hr) || !dcompTarget_) {
+        releaseDirectComposition();
+        return false;
+    }
+
+    hr = dcompDevice_->CreateVisual(&dcompVisual_);
+    if (FAILED(hr) || !dcompVisual_) {
+        releaseDirectComposition();
+        return false;
+    }
+
+    dcompVisual_->SetContent(swapChain_);
+    dcompTarget_->SetRoot(dcompVisual_);
+    dcompDevice_->Commit();
+
+    surfW_ = 0;
+    surfH_ = 0;
+    useDComp_ = true;
+    return true;
+}
+
+void OverlayWindow::releaseDirectComposition() {
+    if (d2dCtx_) d2dCtx_->SetTarget(nullptr);
+    auto rel = [](auto*& p) { if (p) { p->Release(); p = nullptr; } };
+    rel(targetBmp_);
+    rel(dcompBrush_);
+    rel(dcompVisual_);
+    rel(dcompTarget_);
+    rel(dcompDevice_);
+    rel(swapChain_);
+    rel(d2dCtx_);
+    rel(d2dDevice_);
+    rel(d2dFactory1_);
+    rel(dxgiDevice_);
+    rel(d3dDevice_);
+    if (dcompDll_) { FreeLibrary(dcompDll_); dcompDll_ = nullptr; }
+    useDComp_ = false;
+    surfW_ = 0;
+    surfH_ = 0;
+}
+
+bool OverlayWindow::resizeDCompSurface(int physW, int physH, float dpi) {
+    if (!swapChain_ || !d2dCtx_) return false;
+    if (surfW_ == physW && surfH_ == physH && targetBmp_) {
+        d2dCtx_->SetDpi(dpi, dpi);
+        return true;
+    }
+
+    d2dCtx_->SetTarget(nullptr);
+    if (targetBmp_) { targetBmp_->Release(); targetBmp_ = nullptr; }
+
+    HRESULT hr = swapChain_->ResizeBuffers(0, static_cast<UINT>(physW), static_cast<UINT>(physH),
+                                           DXGI_FORMAT_B8G8R8A8_UNORM, 0);
+    if (FAILED(hr)) {
+        needsRecreate_ = true;
+        return false;
+    }
+
+    IDXGISurface* surface = nullptr;
+    hr = swapChain_->GetBuffer(0, __uuidof(IDXGISurface), reinterpret_cast<void**>(&surface));
+    if (FAILED(hr) || !surface) {
+        needsRecreate_ = true;
+        return false;
+    }
+
+    D2D1_BITMAP_PROPERTIES1 bp{};
+    bp.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    bp.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
+    bp.dpiX = dpi;
+    bp.dpiY = dpi;
+    bp.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
+    hr = d2dCtx_->CreateBitmapFromDxgiSurface(surface, &bp, &targetBmp_);
+    surface->Release();
+    if (FAILED(hr) || !targetBmp_) {
+        needsRecreate_ = true;
+        return false;
+    }
+
+    d2dCtx_->SetTarget(targetBmp_);
+    d2dCtx_->SetDpi(dpi, dpi);
+    surfW_ = physW;
+    surfH_ = physH;
+    return true;
+}
+
+bool OverlayWindow::initLayeredFallback() {
+    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+        96.0f, 96.0f,
+        D2D1_RENDER_TARGET_USAGE_NONE,
+        D2D1_FEATURE_LEVEL_DEFAULT);
+
+    if (FAILED(d2dFactory_->CreateDCRenderTarget(&props, &dcRt_)) || !dcRt_) {
+        return false;
+    }
+    dcRt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    dcRt_->CreateSolidColorBrush(theme::kTextPrimary, &dcBrush_);
+    return true;
+}
+
 bool OverlayWindow::create(HINSTANCE hInst, ID2D1Factory* d2dFactory, IDWriteFactory* dwFactory) {
+    hInst_ = hInst;
     d2dFactory_ = d2dFactory;
     dwFactory_ = dwFactory;
 
@@ -152,35 +404,53 @@ bool OverlayWindow::create(HINSTANCE hInst, ID2D1Factory* d2dFactory, IDWriteFac
     wc.lpszClassName = kOverlayClassName;
     RegisterClassExW(&wc);
 
-    DWORD exStyle = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-    hwnd_ = CreateWindowExW(exStyle, kOverlayClassName, L"PulseMon HUD",
-                            WS_POPUP, 16, 16, 304, 220,
-                            nullptr, nullptr, hInst, nullptr);
-    if (!hwnd_) return false;
-
     fonts_.init(dwFactory_);
+    s_instance = this;
 
-    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
-        D2D1_RENDER_TARGET_TYPE_DEFAULT,
-        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
-        96.0f, 96.0f,
-        D2D1_RENDER_TARGET_USAGE_NONE,
-        D2D1_FEATURE_LEVEL_DEFAULT);
+    // 1. Try Hardware DirectComposition window first (WS_EX_NOREDIRECTIONBITMAP -> DWM hardware MPO plane!)
+    DWORD dcompExStyle = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    hwnd_ = CreateWindowExW(dcompExStyle, kOverlayClassName, L"PulseMon HUD",
+                            WS_POPUP, 16, 16, 308, 220,
+                            nullptr, nullptr, hInst, nullptr);
+    if (hwnd_ && initDirectComposition()) {
+        fgHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
+                                  nullptr, &OverlayWindow::winEventProc, 0, 0,
+                                  WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        return true;
+    }
 
-    if (FAILED(d2dFactory_->CreateDCRenderTarget(&props, &dcRt_)) || !dcRt_) {
+    // 2. Clean fallback to WS_EX_LAYERED GDI/D2D window if DirectComposition unavailable
+    if (hwnd_) { DestroyWindow(hwnd_); hwnd_ = nullptr; }
+    DWORD layeredExStyle = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    hwnd_ = CreateWindowExW(layeredExStyle, kOverlayClassName, L"PulseMon HUD",
+                            WS_POPUP, 16, 16, 308, 220,
+                            nullptr, nullptr, hInst, nullptr);
+    if (!hwnd_ || !initLayeredFallback()) {
         destroy();
         return false;
     }
 
-    dcRt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-    dcRt_->CreateSolidColorBrush(theme::kTextPrimary, &brush_);
+    fgHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
+                              nullptr, &OverlayWindow::winEventProc, 0, 0,
+                              WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     return true;
 }
 
 void OverlayWindow::destroy() {
-    releaseSurface();
-    if (brush_) { brush_->Release(); brush_ = nullptr; }
-    if (dcRt_)  { dcRt_->Release(); dcRt_ = nullptr; }
+    if (rtssSynced_) {
+        TelemetrySnapshot emptySnap{};
+        AppConfig emptyCfg{};
+        syncRtssOsd(emptySnap, emptyCfg, true);
+    }
+    if (fgHook_) {
+        UnhookWinEvent(fgHook_);
+        fgHook_ = nullptr;
+    }
+    if (s_instance == this) s_instance = nullptr;
+    releaseDirectComposition();
+    releaseLayeredSurface();
+    if (dcBrush_) { dcBrush_->Release(); dcBrush_ = nullptr; }
+    if (dcRt_)    { dcRt_->Release(); dcRt_ = nullptr; }
     fonts_.release();
     if (hwnd_) {
         DestroyWindow(hwnd_);
@@ -189,16 +459,36 @@ void OverlayWindow::destroy() {
     visible_ = false;
 }
 
-void OverlayWindow::setVisible(bool visible) {
-    visible_ = visible;
-    if (hwnd_) {
-        ShowWindow(hwnd_, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
+void OverlayWindow::ensureTopmost() {
+    if (!hwnd_ || !visible_) return;
+    // Only call SetWindowPos if we've been pushed down in Z-order behind a fullscreen / topmost game window
+    if (GetWindow(hwnd_, GW_HWNDPREV) != nullptr || !IsWindowVisible(hwnd_)) {
+        SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 }
 
-void OverlayWindow::ensureSurface(int width, int height) {
-    if (surfW_ == width && surfH_ == height && memDc_ && dibBmp_) return;
-    releaseSurface();
+void OverlayWindow::setVisible(bool visible) {
+    visible_ = visible;
+    if (hwnd_) {
+        if (visible) {
+            ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+            SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        } else {
+            ShowWindow(hwnd_, SW_HIDE);
+            if (rtssSynced_) {
+                TelemetrySnapshot emptySnap{};
+                AppConfig emptyCfg{};
+                syncRtssOsd(emptySnap, emptyCfg, true);
+            }
+        }
+    }
+}
+
+void OverlayWindow::ensureLayeredSurface(int physW, int physH) {
+    if (surfW_ == physW && surfH_ == physH && memDc_ && dibBmp_) return;
+    releaseLayeredSurface();
 
     HDC screenDc = GetDC(nullptr);
     memDc_ = CreateCompatibleDC(screenDc);
@@ -206,8 +496,8 @@ void OverlayWindow::ensureSurface(int width, int height) {
 
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = width;
-    bmi.bmiHeader.biHeight = -height;
+    bmi.bmiHeader.biWidth = physW;
+    bmi.bmiHeader.biHeight = -physH;
     bmi.bmiHeader.biPlanes = 1;
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
@@ -216,12 +506,12 @@ void OverlayWindow::ensureSurface(int width, int height) {
     dibBmp_ = CreateDIBSection(memDc_, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
     if (dibBmp_) {
         oldBmp_ = SelectObject(memDc_, dibBmp_);
-        surfW_ = width;
-        surfH_ = height;
+        surfW_ = physW;
+        surfH_ = physH;
     }
 }
 
-void OverlayWindow::releaseSurface() {
+void OverlayWindow::releaseLayeredSurface() {
     if (memDc_ && oldBmp_) {
         SelectObject(memDc_, oldBmp_);
         oldBmp_ = nullptr;
@@ -229,6 +519,141 @@ void OverlayWindow::releaseSurface() {
     if (dibBmp_) { DeleteObject(dibBmp_); dibBmp_ = nullptr; }
     if (memDc_)  { DeleteDC(memDc_); memDc_ = nullptr; }
     surfW_ = surfH_ = 0;
+}
+
+void OverlayWindow::computePlacement(int dipW, int dipH, int corner,
+                                     int& outX, int& outY, int& outPhysW, int& outPhysH, float& outDpi) {
+    // Follow the active foreground game's monitor (critical for multi-monitor & fullscreen!)
+    HWND fg = GetForegroundWindow();
+    HMONITOR hMon = nullptr;
+    if (fg && fg != hwnd_) {
+        hMon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+    }
+    if (!hMon) {
+        POINT pt{ 0, 0 };
+        hMon = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
+    }
+
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    RECT area{};
+    bool isFullscreenFg = false;
+
+    if (hMon && GetMonitorInfoW(hMon, &mi)) {
+        if (fg && fg != hwnd_) {
+            RECT fgRect{};
+            if (GetWindowRect(fg, &fgRect)) {
+                int monW = mi.rcMonitor.right - mi.rcMonitor.left;
+                int monH = mi.rcMonitor.bottom - mi.rcMonitor.top;
+                int fgW = fgRect.right - fgRect.left;
+                int fgH = fgRect.bottom - fgRect.top;
+                // Foreground window covers full monitor -> use full rcMonitor (no taskbar gap!)
+                if (fgW >= monW - 4 && fgH >= monH - 4) {
+                    isFullscreenFg = true;
+                }
+            }
+        }
+        area = isFullscreenFg ? mi.rcMonitor : mi.rcWork;
+    } else {
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+    }
+
+    outDpi = queryMonitorDpi(hMon);
+    float scale = outDpi / 96.0f;
+    outPhysW = std::max(64, static_cast<int>(std::round(static_cast<float>(dipW) * scale)));
+    outPhysH = std::max(28, static_cast<int>(std::round(static_cast<float>(dipH) * scale)));
+    int margin = std::max(10, static_cast<int>(std::round(14.0f * scale)));
+
+    switch (corner & 3) {
+        case 0: outX = area.left + margin;                 outY = area.top + margin; break;
+        case 1: outX = area.right - outPhysW - margin;     outY = area.top + margin; break;
+        case 2: outX = area.left + margin;                 outY = area.bottom - outPhysH - margin; break;
+        case 3: outX = area.right - outPhysW - margin;     outY = area.bottom - outPhysH - margin; break;
+        default: outX = area.left + margin;                outY = area.top + margin; break;
+    }
+}
+
+void OverlayWindow::syncRtssOsd(const TelemetrySnapshot& snap, const AppConfig& cfg, bool clearOnly) {
+    HANDLE hMap = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, "RTSSSharedMemoryV2");
+    if (!hMap) {
+        rtssSynced_ = false;
+        return;
+    }
+    void* view = MapViewOfFile(hMap, FILE_MAP_ALL_ACCESS, 0, 0, 0);
+    if (!view) {
+        CloseHandle(hMap);
+        rtssSynced_ = false;
+        return;
+    }
+
+    auto* base = reinterpret_cast<uint8_t*>(view);
+    auto* hdr = reinterpret_cast<RtssSharedMemHeader*>(base);
+    if ((hdr->dwSignature == 0x52545353 || hdr->dwSignature == 0x53535452) &&
+        hdr->dwOSDEntrySize >= sizeof(RtssOsdEntry) && hdr->dwOSDArrSize > 1 && hdr->dwOSDArrSize <= 64) {
+
+        std::string text;
+        if (!clearOnly) {
+            std::ostringstream oss;
+            oss << std::fixed;
+            if (cfg.hasHudMetric(HUD_FPS) && snap.fps.active) {
+                oss << "FPS " << std::setprecision(0) << snap.fps.fps << " (" << std::setprecision(1) << snap.fps.frametimeMs << "ms)";
+                if (cfg.hasHudMetric(HUD_FPS_LOWS)) oss << " 1% " << std::setprecision(0) << snap.fps.fps1PctLow;
+                oss << "\n";
+            }
+            if (snap.primaryGpuIndex >= 0 && snap.primaryGpuIndex < static_cast<int>(snap.gpus.size())) {
+                const auto& g = snap.gpus[snap.primaryGpuIndex];
+                if (cfg.hasHudMetric(HUD_GPU_LOAD_TEMP) || cfg.hasHudMetric(HUD_VRAM)) {
+                    oss << "GPU " << std::setprecision(0) << g.usagePct << "%";
+                    if (g.hasTempEdge) oss << " " << (cfg.useFahrenheit ? (g.tempEdgeC * 9.0 / 5.0 + 32.0) : g.tempEdgeC) << (cfg.useFahrenheit ? "F" : "C");
+                    if (cfg.hasHudMetric(HUD_GPU_POWER_FAN) && g.hasPower) oss << " " << g.powerW << "W";
+                    if (cfg.hasHudMetric(HUD_VRAM)) oss << " VRAM " << std::setprecision(1) << (g.vramDedicatedUsed / (1024.0 * 1024.0 * 1024.0)) << "G";
+                    oss << "\n";
+                }
+            }
+            if (cfg.hasHudMetric(HUD_CPU_LOAD_TEMP) || cfg.hasHudMetric(HUD_CPU_CLOCKS)) {
+                oss << "CPU " << std::setprecision(0) << snap.cpu.totalUsagePct << "%";
+                if (snap.cpu.hasTemp) oss << " " << (cfg.useFahrenheit ? (snap.cpu.tempC * 9.0 / 5.0 + 32.0) : snap.cpu.tempC) << (cfg.useFahrenheit ? "F" : "C");
+                if (cfg.hasHudMetric(HUD_CPU_CLOCKS)) oss << " " << std::setprecision(2) << (snap.cpu.avgClockMhz / 1000.0) << "GHz";
+                oss << "\n";
+            }
+            if (snap.npu.present && cfg.hasHudMetric(HUD_NPU)) {
+                oss << "NPU " << std::setprecision(0) << snap.npu.usagePct << "%\n";
+            }
+            if (cfg.hasHudMetric(HUD_RAM)) {
+                oss << "RAM " << std::setprecision(1) << (snap.mem.usedPhysical / (1024.0 * 1024.0 * 1024.0)) << " GB";
+            }
+            text = oss.str();
+        }
+
+        const char* kOwner = "PulseMon";
+        const size_t ownerLen = std::strlen(kOwner);
+        for (DWORD i = 1; i < hdr->dwOSDArrSize; ++i) {
+            auto* entry = reinterpret_cast<RtssOsdEntry*>(
+                base + hdr->dwOSDArrOffset + static_cast<size_t>(i) * hdr->dwOSDEntrySize);
+            bool ours = (std::strncmp(entry->szOSDOwner, kOwner, sizeof(entry->szOSDOwner)) == 0);
+            if (!ours && !clearOnly && entry->szOSDOwner[0] == '\0') {
+                std::memset(entry->szOSDOwner, 0, sizeof(entry->szOSDOwner));
+                std::memcpy(entry->szOSDOwner, kOwner, std::min(ownerLen, sizeof(entry->szOSDOwner) - 1));
+                ours = true;
+            }
+            if (ours) {
+                if (clearOnly) {
+                    std::memset(entry->szOSD, 0, sizeof(entry->szOSD));
+                    std::memset(entry->szOSDOwner, 0, sizeof(entry->szOSDOwner));
+                    rtssSynced_ = false;
+                } else {
+                    std::memset(entry->szOSD, 0, sizeof(entry->szOSD));
+                    std::memcpy(entry->szOSD, text.data(), std::min(text.size(), sizeof(entry->szOSD) - 1));
+                    rtssSynced_ = true;
+                }
+                ++hdr->dwOSDFrame;
+                break;
+            }
+        }
+    }
+
+    UnmapViewOfFile(view);
+    CloseHandle(hMap);
 }
 
 void OverlayWindow::measureSize(const TelemetrySnapshot& snap, const AppConfig& cfg, int& outW, int& outH) {
@@ -492,7 +917,7 @@ void OverlayWindow::renderFull(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2
         }
     }
 
-    // 6. Mini Per-Core Live Bars (ultra-compact visual single-thread bottleneck detector!)
+    // 6. Mini Per-Core Live Bars
     if (cfg.hasHudMetric(HUD_CPU_CORES) && !snap.cpu.cores.empty()) {
         size_t n = std::min<size_t>(snap.cpu.cores.size(), 32);
         float availW = (rx - lx) - 48.0f;
@@ -516,7 +941,7 @@ void OverlayWindow::renderFull(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2
         y += 28.0f;
     }
 
-    // 6b. AI NPU Row (auto-shown whenever NPU hardware is detected and toggled ON)
+    // 6b. AI NPU Row
     if (snap.npu.present && cfg.hasHudMetric(HUD_NPU)) {
         std::swprintf(buf, 128, L"%3.0f%%  %ls", snap.npu.usagePct, theme::fmtBytesGB(snap.npu.memUsedBytes).c_str());
         drawRow(L"NPU", theme::kAccentNpu, buf, utf8ToWide(snap.npu.vendor), 22.0f);
@@ -561,42 +986,93 @@ void OverlayWindow::renderHud(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D
 }
 
 void OverlayWindow::update(const TelemetrySnapshot& snap, const AppConfig& cfg) {
-    if (!hwnd_ || !dcRt_ || !brush_ || !visible_) return;
+    if (!hwnd_ || !visible_) return;
 
-    int w = 308, h = 220;
-    measureSize(snap, cfg, w, h);
-    ensureSurface(w, h);
-    if (!memDc_ || !dibBmp_) return;
-
-    RECT rc{ 0, 0, w, h };
-    if (FAILED(dcRt_->BindDC(memDc_, &rc))) return;
-
-    dcRt_->BeginDraw();
-    dcRt_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
-    renderHud(d2dFactory_, dcRt_, brush_, fonts_, snap, cfg, 0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h));
-    dcRt_->EndDraw();
-
-    RECT workArea{};
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
-    const int margin = 14;
-    int x = workArea.left + margin;
-    int y = workArea.top + margin;
-    switch (cfg.overlayCorner & 3) {
-        case 0: x = workArea.left + margin;        y = workArea.top + margin; break;
-        case 1: x = workArea.right - w - margin;   y = workArea.top + margin; break;
-        case 2: x = workArea.left + margin;        y = workArea.bottom - h - margin; break;
-        case 3: x = workArea.right - w - margin;   y = workArea.bottom - h - margin; break;
+    // Auto-recover after fullscreen resolution / HDR / display mode switch
+    if (needsRecreate_) {
+        needsRecreate_ = false;
+        if (useDComp_) {
+            releaseDirectComposition();
+            initDirectComposition();
+        } else {
+            if (dcBrush_) { dcBrush_->Release(); dcBrush_ = nullptr; }
+            if (dcRt_)    { dcRt_->Release(); dcRt_ = nullptr; }
+            initLayeredFallback();
+        }
     }
 
-    POINT ptDst{ x, y };
-    SIZE szWnd{ w, h };
-    POINT ptSrc{ 0, 0 };
-    BLENDFUNCTION bf{};
-    bf.BlendOp = AC_SRC_OVER;
-    bf.SourceConstantAlpha = 255;
-    bf.AlphaFormat = AC_SRC_ALPHA;
+    int dipW = 308, dipH = 220;
+    measureSize(snap, cfg, dipW, dipH);
 
-    UpdateLayeredWindow(hwnd_, nullptr, &ptDst, &szWnd, memDc_, &ptSrc, 0, &bf, ULW_ALPHA);
+    int x = 14, y = 14, physW = dipW, physH = dipH;
+    float dpi = 96.0f;
+    computePlacement(dipW, dipH, cfg.overlayCorner, x, y, physW, physH, dpi);
+
+    if (useDComp_ && d2dCtx_ && dcompBrush_ && swapChain_) {
+        if (!resizeDCompSurface(physW, physH, dpi)) return;
+
+        // Always keep window sized & positioned on the active game monitor AND at the very top of Z-order!
+        bool needBounds = (x != lastX_ || y != lastY_ || physW != lastW_ || physH != lastH_);
+        bool needZ      = (GetWindow(hwnd_, GW_HWNDPREV) != nullptr || !IsWindowVisible(hwnd_));
+        if (needBounds || needZ) {
+            UINT swpFlags = SWP_NOACTIVATE | SWP_SHOWWINDOW | (needBounds ? 0u : (SWP_NOMOVE | SWP_NOSIZE));
+            SetWindowPos(hwnd_, HWND_TOPMOST, x, y, physW, physH, swpFlags);
+            lastX_ = x;
+            lastY_ = y;
+            lastW_ = physW;
+            lastH_ = physH;
+        }
+
+        d2dCtx_->BeginDraw();
+        d2dCtx_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+        renderHud(d2dFactory_, d2dCtx_, dcompBrush_, fonts_, snap, cfg,
+                  0.0f, 0.0f, static_cast<float>(dipW), static_cast<float>(dipH));
+        HRESULT hr = d2dCtx_->EndDraw();
+        if (hr == static_cast<HRESULT>(D2DERR_RECREATE_TARGET) || FAILED(hr)) {
+            needsRecreate_ = true;
+            return;
+        }
+        hr = swapChain_->Present(0, 0);
+        if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+            needsRecreate_ = true;
+            return;
+        }
+        if (dcompDevice_) dcompDevice_->Commit();
+    } else if (dcRt_ && dcBrush_) {
+        ensureLayeredSurface(physW, physH);
+        if (!memDc_ || !dibBmp_) return;
+
+        RECT rc{ 0, 0, physW, physH };
+        if (FAILED(dcRt_->BindDC(memDc_, &rc))) return;
+        dcRt_->SetDpi(dpi, dpi);
+
+        dcRt_->BeginDraw();
+        dcRt_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+        renderHud(d2dFactory_, dcRt_, dcBrush_, fonts_, snap, cfg,
+                  0.0f, 0.0f, static_cast<float>(dipW), static_cast<float>(dipH));
+        HRESULT hr = dcRt_->EndDraw();
+        if (hr == static_cast<HRESULT>(D2DERR_RECREATE_TARGET)) {
+            needsRecreate_ = true;
+            return;
+        }
+
+        POINT ptDst{ x, y };
+        SIZE szWnd{ physW, physH };
+        POINT ptSrc{ 0, 0 };
+        BLENDFUNCTION bf{};
+        bf.BlendOp = AC_SRC_OVER;
+        bf.SourceConstantAlpha = 255;
+        bf.AlphaFormat = AC_SRC_ALPHA;
+        UpdateLayeredWindow(hwnd_, nullptr, &ptDst, &szWnd, memDc_, &ptSrc, 0, &bf, ULW_ALPHA);
+        ensureTopmost();
+    }
+
+    // Optional RTSS Exclusive-Fullscreen OSD sync (activates automatically if RTSS is running & enabled)
+    if (cfg.overlayRtssSync) {
+        syncRtssOsd(snap, cfg, false);
+    } else if (rtssSynced_) {
+        syncRtssOsd(snap, cfg, true);
+    }
 }
 
 bool OverlayWindow::captureToPng(const std::wstring& path, const TelemetrySnapshot& snap, const AppConfig& cfg) {

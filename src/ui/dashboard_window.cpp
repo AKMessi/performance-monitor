@@ -1676,19 +1676,26 @@ void DashboardWindow::drawHudOverlayTab(float w, float h, const TelemetrySnapsho
         }
         cy += 38.0f;
 
-        // Row B: Opacity
+        // Row B: Opacity + RTSS Exclusive-Fullscreen Sync
         d2d::drawText(rt_, brush_, fonts_.smallTxt, L"Opacity", D2D1::RectF(r.left + 16.0f, cy, r.left + 72.0f, cy + 28.0f), theme::kTextSecondary);
         const uint8_t alphas[] = { 175, 210, 230, 248 };
         const wchar_t* aLbls[] = { L"68%", L"82%", L"90%", L"97%" };
         for (int i = 0; i < 4; ++i) {
             uint8_t a = alphas[i];
             bool act = (std::abs(static_cast<int>(config_.overlayAlpha) - static_cast<int>(a)) <= 12);
-            pillBtn(r.left + 76.0f + i * 64.0f, cy, 58.0f, aLbls[i], act, "h_a_" + std::to_string(i), [this, a]() {
+            pillBtn(r.left + 76.0f + i * 58.0f, cy, 52.0f, aLbls[i], act, "h_a_" + std::to_string(i), [this, a]() {
                 config_.overlayAlpha = a; config_.save(); applyOverlayState();
             });
         }
+        pillBtn(r.left + 324.0f, cy, 134.0f, config_.overlayRtssSync ? L"RTSS FSE: Auto" : L"RTSS FSE: OFF",
+                config_.overlayRtssSync, "h_rtss", [this]() {
+            config_.overlayRtssSync = !config_.overlayRtssSync; config_.save(); applyOverlayState();
+        });
 
-        d2d::drawText(rt_, brush_, fonts_.monoTiny, L"Hotkeys: Ctrl+Shift+O (Toggle) · Ctrl+Shift+P (Corner/Bar)",
+        std::wstring engTip = overlay_.isUsingDirectComposition()
+            ? L"Engine: DirectComposition MPO (Borderless & Fullscreen Optimizations) · Ctrl+Shift+O / P"
+            : L"Engine: Layered Fallback · Hotkeys: Ctrl+Shift+O (Toggle) · Ctrl+Shift+P (Corner/Bar)";
+        d2d::drawText(rt_, brush_, fonts_.monoTiny, engTip,
                       D2D1::RectF(r.left + 16.0f, r.bottom - 26.0f, r.right - 16.0f, r.bottom - 8.0f), theme::kTextMuted);
     }
 
@@ -1740,8 +1747,9 @@ void DashboardWindow::drawHudOverlayTab(float w, float h, const TelemetrySnapsho
         int enabledCount = 0;
         for (int b = 0; b < 16; ++b) if (config_.overlayMetricsMask & (1u << b)) ++enabledCount;
         wchar_t meta[128];
-        std::swprintf(meta, 128, L"Size: %d × %d px  ·  %d / 16 Metrics Active  ·  Click-Through · Always On Top",
-                      hudW, hudH, enabledCount);
+        std::swprintf(meta, 128, L"Size: %d × %d px  ·  %d / 16 Metrics  ·  %ls",
+                      hudW, hudH, enabledCount,
+                      overlay_.isUsingDirectComposition() ? L"DComp MPO · Topmost" : L"Layered · Topmost");
         d2d::drawText(rt_, brush_, fonts_.monoSmall, meta,
                       D2D1::RectF(r.left + 16.0f, r.bottom - 44.0f, r.right - 16.0f, r.bottom - 14.0f),
                       theme::kAccentFps, DWRITE_TEXT_ALIGNMENT_CENTER);

@@ -52,6 +52,7 @@ struct AppConfig {
     bool overlayCompact = false;
     uint32_t overlayMetricsMask = HUD_PRESET_GAMING;
     uint8_t overlayAlpha = 225;  // 160..245
+    bool overlayRtssSync = true; // Auto-sync to RTSS OSD if running (for legacy Exclusive Fullscreen)
     bool alwaysOnTop = false;
     bool minimizeToTray = true;
     int selectedGpu = -1;
@@ -94,6 +95,7 @@ struct AppConfig {
                 else if (k == "overlayCompact") overlayCompact = (std::stoi(v) != 0);
                 else if (k == "overlayMetricsMask") overlayMetricsMask = static_cast<uint32_t>(std::stoul(v)) & HUD_PRESET_ALL;
                 else if (k == "overlayAlpha") overlayAlpha = static_cast<uint8_t>(std::stoi(v));
+                else if (k == "overlayRtssSync") overlayRtssSync = (std::stoi(v) != 0);
                 else if (k == "alwaysOnTop") alwaysOnTop = (std::stoi(v) != 0);
                 else if (k == "minimizeToTray") minimizeToTray = (std::stoi(v) != 0);
                 else if (k == "selectedGpu") selectedGpu = std::stoi(v);
@@ -115,6 +117,7 @@ struct AppConfig {
           << "overlayCompact=" << (overlayCompact ? 1 : 0) << "\n"
           << "overlayMetricsMask=" << overlayMetricsMask << "\n"
           << "overlayAlpha=" << static_cast<int>(overlayAlpha) << "\n"
+          << "overlayRtssSync=" << (overlayRtssSync ? 1 : 0) << "\n"
           << "alwaysOnTop=" << (alwaysOnTop ? 1 : 0) << "\n"
           << "minimizeToTray=" << (minimizeToTray ? 1 : 0) << "\n"
           << "selectedGpu=" << selectedGpu << "\n";

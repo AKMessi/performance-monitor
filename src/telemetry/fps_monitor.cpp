@@ -6,6 +6,7 @@
 #include <psapi.h>
 #include <shlobj.h>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <ctime>

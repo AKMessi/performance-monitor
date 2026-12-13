@@ -1,6 +1,7 @@
 #include "telemetry/hardware_id.h"
 
 #include <cstring>
+#include <cmath>
 #include <sstream>
 #include <iomanip>
 #include <set>

@@ -27,7 +27,16 @@ jobs:
           cmake -B build -A x64
 
       - name: Build Release Executable
-        run: cmake --build build --config Release --parallel
+        shell: pwsh
+        run: |
+          $out = cmake --build build --config Release --parallel 2>&1
+          $out | ForEach-Object {
+            Write-Host $_
+            if ($_ -match ':\s*(fatal )?error\s+[A-Z0-9]+:') {
+              Write-Host "::error::$($_.ToString().Trim())"
+            }
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify Zero Non-OS Dependencies & Size
         shell: pwsh

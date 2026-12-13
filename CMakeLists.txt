@@ -42,6 +42,7 @@ target_compile_definitions(PulseMon PRIVATE
     NOMINMAX
     WINVER=0x0A00
     _WIN32_WINNT=0x0A00
+    NTDDI_VERSION=0x0A00000B
 )
 
 if(MSVC)

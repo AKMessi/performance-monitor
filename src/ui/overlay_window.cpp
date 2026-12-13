@@ -1,6 +1,7 @@
 #include "ui/overlay_window.h"
 
 #include <cstdio>
+#include <cwchar>
 #include <cmath>
 #include <algorithm>
 

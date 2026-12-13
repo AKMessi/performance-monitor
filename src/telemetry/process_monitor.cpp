@@ -2,6 +2,7 @@
 
 #include <winternl.h>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace pm {

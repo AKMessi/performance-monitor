@@ -496,7 +496,7 @@ void DashboardWindow::drawHeader(float w, const TelemetrySnapshot& s) {
         D2D1_COLOR_F bg = on ? theme::rgba(0x0B3829) : (isHovered("btn_hud") ? theme::kBgChipHover : theme::kBgChip);
         D2D1_COLOR_F fg = on ? theme::kAccentFps : theme::kTextSecondary;
         D2D1_COLOR_F bd = on ? theme::kAccentFps : theme::kBorderBright;
-        d2d::drawChip(rt_, brush_, fonts_.small, cr, on ? L"● HUD ON" : L"○ HUD OFF", bg, fg, bd);
+        d2d::drawChip(rt_, brush_, fonts_.smallTxt, cr, on ? L"● HUD ON" : L"○ HUD OFF", bg, fg, bd);
         addHit(cr, "btn_hud", [this]() {
             config_.overlayEnabled = !config_.overlayEnabled;
             config_.save();
@@ -517,7 +517,7 @@ void DashboardWindow::drawHeader(float w, const TelemetrySnapshot& s) {
         D2D1_COLOR_F bg = rec ? theme::rgba(0x45121A) : (isHovered("btn_bench") ? theme::kBgChipHover : theme::kBgChip);
         D2D1_COLOR_F fg = rec ? theme::kAccentDanger : theme::kTextSecondary;
         D2D1_COLOR_F bd = rec ? theme::kAccentDanger : theme::kBorderBright;
-        d2d::drawChip(rt_, brush_, fonts_.small, cr, lbl, bg, fg, bd);
+        d2d::drawChip(rt_, brush_, fonts_.smallTxt, cr, lbl, bg, fg, bd);
         addHit(cr, "btn_bench", [this]() {
             bool started = engine_.toggleBenchmarkRecording();
             showToast(started ? L"Benchmark CSV Logging Active..." : L"Benchmark CSV Saved to Documents");
@@ -530,7 +530,7 @@ void DashboardWindow::drawHeader(float w, const TelemetrySnapshot& s) {
         float cw = 118.0f;
         D2D1_RECT_F cr = D2D1::RectF(rx - cw, 13.0f, rx, 41.0f);
         D2D1_COLOR_F bg = isHovered("btn_elev") ? theme::rgba(0x3B2B0E) : theme::rgba(0x281D0A);
-        d2d::drawChip(rt_, brush_, fonts_.small, cr, L"⚡ Elevate ETW", bg, theme::kAccentWarn, theme::kAccentWarn);
+        d2d::drawChip(rt_, brush_, fonts_.smallTxt, cr, L"⚡ Elevate ETW", bg, theme::kAccentWarn, theme::kAccentWarn);
         addHit(cr, "btn_elev", [this]() {
             if (TrayIcon::relaunchElevated(hwnd_)) {
                 exiting_ = true;
@@ -562,7 +562,7 @@ void DashboardWindow::drawOverviewTab(float w, float h, const TelemetrySnapshot&
         if (!s.hw.ramSummary.empty()) banner += "   ·   " + s.hw.ramSummary;
         banner += "   ·   " + s.hw.osName + " (" + s.hw.osBuild + ")";
 
-        d2d::drawText(rt_, brush_, fonts_.small, utf8ToWide(banner),
+        d2d::drawText(rt_, brush_, fonts_.smallTxt, utf8ToWide(banner),
                       D2D1::RectF(br.left + 12.0f, br.top, br.right - 165.0f, br.bottom), theme::kTextSecondary);
 
         std::wstring planW = L"⚡ " + utf8ToWide(s.power.powerPlanName);
@@ -601,14 +601,14 @@ void DashboardWindow::drawOverviewTab(float w, float h, const TelemetrySnapshot&
 
             std::swprintf(buf, 128, L"%.2f ms", s.fps.frametimeMs);
             d2d::drawText(rt_, brush_, fonts_.medNum, buf, D2D1::RectF(r.left + 132.0f, cy + 2.0f, r.right - 14.0f, cy + 24.0f), theme::kTextPrimary, DWRITE_TEXT_ALIGNMENT_TRAILING);
-            d2d::drawText(rt_, brush_, fonts_.small, utf8ToWide(s.fps.processName),
+            d2d::drawText(rt_, brush_, fonts_.smallTxt, utf8ToWide(s.fps.processName),
                           D2D1::RectF(r.left + 132.0f, cy + 24.0f, r.right - 14.0f, cy + 42.0f), theme::kAccentFps, DWRITE_TEXT_ALIGNMENT_TRAILING);
         } else {
             d2d::drawText(rt_, brush_, fonts_.heroNum, L"--", D2D1::RectF(r.left + 14.0f, cy, r.left + 84.0f, cy + 44.0f), theme::kTextMuted);
             d2d::drawText(rt_, brush_, fonts_.labelBold, L"FPS", D2D1::RectF(r.left + 84.0f, cy + 16.0f, r.left + 120.0f, cy + 38.0f), theme::kTextMuted);
             std::swprintf(buf, 128, L"%.0f Hz Display", s.fps.displayRefreshHz);
             d2d::drawText(rt_, brush_, fonts_.medNum, buf, D2D1::RectF(r.left + 122.0f, cy + 2.0f, r.right - 14.0f, cy + 24.0f), theme::kTextPrimary, DWRITE_TEXT_ALIGNMENT_TRAILING);
-            d2d::drawText(rt_, brush_, fonts_.small, utf8ToWide(s.fps.source),
+            d2d::drawText(rt_, brush_, fonts_.smallTxt, utf8ToWide(s.fps.source),
                           D2D1::RectF(r.left + 122.0f, cy + 24.0f, r.right - 14.0f, cy + 42.0f), theme::kTextSecondary, DWRITE_TEXT_ALIGNMENT_TRAILING);
         }
 
@@ -655,7 +655,7 @@ void DashboardWindow::drawOverviewTab(float w, float h, const TelemetrySnapshot&
             std::wstring hint = s.fps.etwRunning
                 ? L"Launch any DirectX / Vulkan / OpenGL game to stream live frametimes"
                 : L"Click '⚡ Elevate ETW' above for kernel-level DX9/11/12/Vulkan/GL FPS";
-            d2d::drawText(rt_, brush_, fonts_.small, hint, gr, theme::kTextMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
+            d2d::drawText(rt_, brush_, fonts_.smallTxt, hint, gr, theme::kTextMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
     }
 
@@ -686,7 +686,7 @@ void DashboardWindow::drawOverviewTab(float w, float h, const TelemetrySnapshot&
         wchar_t buf[128];
 
         auto kv = [&](const wchar_t* k, const std::wstring& v, const D2D1_COLOR_F& vc) {
-            d2d::drawText(rt_, brush_, fonts_.small, k, D2D1::RectF(mx, my, mx + 76.0f, my + 20.0f), theme::kTextSecondary);
+            d2d::drawText(rt_, brush_, fonts_.smallTxt, k, D2D1::RectF(mx, my, mx + 76.0f, my + 20.0f), theme::kTextSecondary);
             d2d::drawText(rt_, brush_, fonts_.monoSmall, v, D2D1::RectF(mx + 70.0f, my, r.right - 14.0f, my + 20.0f), vc, DWRITE_TEXT_ALIGNMENT_TRAILING);
             my += 21.0f;
         };
@@ -816,7 +816,7 @@ void DashboardWindow::drawOverviewTab(float w, float h, const TelemetrySnapshot&
             float my = r.top + 52.0f;
             wchar_t buf[128];
             auto kv = [&](const wchar_t* k, const std::wstring& v, const D2D1_COLOR_F& vc) {
-                d2d::drawText(rt_, brush_, fonts_.small, k, D2D1::RectF(mx, my, mx + 62.0f, my + 20.0f), theme::kTextSecondary);
+                d2d::drawText(rt_, brush_, fonts_.smallTxt, k, D2D1::RectF(mx, my, mx + 62.0f, my + 20.0f), theme::kTextSecondary);
                 d2d::drawText(rt_, brush_, fonts_.monoSmall, v, D2D1::RectF(mx + 60.0f, my, r.right - 14.0f, my + 20.0f), vc, DWRITE_TEXT_ALIGNMENT_TRAILING);
                 my += 20.0f;
             };
@@ -868,7 +868,7 @@ void DashboardWindow::drawOverviewTab(float w, float h, const TelemetrySnapshot&
             // Dedicated VRAM Progress Bar
             float vy = r.top + 148.0f;
             std::wstring vramStr = L"VRAM  " + theme::fmtBytesGB(g.vramDedicatedUsed) + L" / " + theme::fmtBytesGB(g.vramDedicatedTotal);
-            d2d::drawText(rt_, brush_, fonts_.small, vramStr, D2D1::RectF(r.left + 14.0f, vy, r.right - 95.0f, vy + 18.0f), theme::kTextPrimary);
+            d2d::drawText(rt_, brush_, fonts_.smallTxt, vramStr, D2D1::RectF(r.left + 14.0f, vy, r.right - 95.0f, vy + 18.0f), theme::kTextPrimary);
             d2d::drawText(rt_, brush_, fonts_.monoSmall, fmtPct(g.vramUsedPct), D2D1::RectF(r.right - 90.0f, vy, r.right - 14.0f, vy + 18.0f),
                           theme::kAccentGpu, DWRITE_TEXT_ALIGNMENT_TRAILING);
             d2d::drawProgressBar(rt_, brush_, D2D1::RectF(r.left + 14.0f, vy + 21.0f, r.right - 14.0f, vy + 31.0f),
@@ -966,7 +966,7 @@ void DashboardWindow::drawOverviewTab(float w, float h, const TelemetrySnapshot&
         for (size_t i = 0; i < maxShow; ++i) {
             const auto& d = s.storage.disks[i];
             std::string label = (d.letters.empty() ? ("#" + std::to_string(d.diskIndex)) : d.letters) + " " + d.model;
-            d2d::drawText(rt_, brush_, fonts_.small, utf8ToWide(label),
+            d2d::drawText(rt_, brush_, fonts_.smallTxt, utf8ToWide(label),
                           D2D1::RectF(r.left + 14.0f, cy, r.right - 140.0f, cy + 18.0f), theme::kTextSecondary);
 
             std::wstring dStat;
@@ -1021,7 +1021,7 @@ void DashboardWindow::drawOverviewTab(float w, float h, const TelemetrySnapshot&
             else std::snprintf(lb, 32, " (%.0f Mbps)", static_cast<double>(s.net.linkSpeedBps) / 1e6);
             adpLine += lb;
         }
-        d2d::drawText(rt_, brush_, fonts_.small, utf8ToWide(adpLine), D2D1::RectF(r.left + 14.0f, cy, r.right - 14.0f, cy + 18.0f), theme::kTextSecondary);
+        d2d::drawText(rt_, brush_, fonts_.smallTxt, utf8ToWide(adpLine), D2D1::RectF(r.left + 14.0f, cy, r.right - 14.0f, cy + 18.0f), theme::kTextSecondary);
         cy += 20.0f;
 
         std::swprintf(buf, 128, L"Procs %u · Threads %u · Handles %u", s.cpu.processCount, s.cpu.threadCount, s.cpu.handleCount);
@@ -1074,7 +1074,7 @@ void DashboardWindow::drawCpuCoresTab(float w, float h, const TelemetrySnapshot&
                       s.hw.cpuVendor.c_str(), s.hw.cpuFamily, s.hw.cpuModel, s.hw.cpuStepping,
                       s.hw.physicalCores, s.hw.logicalCores, s.hw.numaNodes,
                       s.hw.cpuSocket.empty() ? "N/A" : s.hw.cpuSocket.c_str());
-        d2d::drawText(rt_, brush_, fonts_.small, row1, D2D1::RectF(r.left + 16.0f, r.top + 38.0f, r.right - 16.0f, r.top + 56.0f), theme::kTextSecondary);
+        d2d::drawText(rt_, brush_, fonts_.smallTxt, row1, D2D1::RectF(r.left + 16.0f, r.top + 38.0f, r.right - 16.0f, r.top + 56.0f), theme::kTextSecondary);
 
         wchar_t row2[256];
         std::swprintf(row2, 256, L"Caches: L1i %u KB · L1d %u KB · L2 %.1f MB · L3 %.1f MB    |    ISA: %hs",
@@ -1203,7 +1203,7 @@ void DashboardWindow::drawGpusHardwareTab(float w, float h, const TelemetrySnaps
         float cy = r.top + 38.0f;
         wchar_t buf[128];
         auto line = [&](const wchar_t* k, const std::wstring& v, const D2D1_COLOR_F& vc) {
-            d2d::drawText(rt_, brush_, fonts_.small, k, D2D1::RectF(r.left + 14.0f, cy, r.left + 150.0f, cy + 20.0f), theme::kTextSecondary);
+            d2d::drawText(rt_, brush_, fonts_.smallTxt, k, D2D1::RectF(r.left + 14.0f, cy, r.left + 150.0f, cy + 20.0f), theme::kTextSecondary);
             d2d::drawText(rt_, brush_, fonts_.monoSmall, v, D2D1::RectF(r.left + 145.0f, cy, r.right - 14.0f, cy + 20.0f), vc, DWRITE_TEXT_ALIGNMENT_TRAILING);
             cy += 21.0f;
         };
@@ -1277,11 +1277,11 @@ void DashboardWindow::drawGpusHardwareTab(float w, float h, const TelemetrySnaps
 
         float cy = r.top + 36.0f;
         std::string mb = s.hw.motherboardVendor + " " + s.hw.motherboardModel;
-        d2d::drawText(rt_, brush_, fonts_.small, L"Board: " + utf8ToWide(mb.empty() ? "Unknown" : mb),
+        d2d::drawText(rt_, brush_, fonts_.smallTxt, L"Board: " + utf8ToWide(mb.empty() ? "Unknown" : mb),
                       D2D1::RectF(r.left + 14.0f, cy, r.right - 14.0f, cy + 20.0f), theme::kTextPrimary);
         cy += 21.0f;
         std::string bios = s.hw.biosVendor + " " + s.hw.biosVersion + " (" + s.hw.biosDate + ")";
-        d2d::drawText(rt_, brush_, fonts_.small, L"BIOS: " + utf8ToWide(bios),
+        d2d::drawText(rt_, brush_, fonts_.smallTxt, L"BIOS: " + utf8ToWide(bios),
                       D2D1::RectF(r.left + 14.0f, cy, r.right - 14.0f, cy + 20.0f), theme::kTextSecondary);
         cy += 26.0f;
 
@@ -1458,7 +1458,7 @@ void DashboardWindow::drawSettingsTab(float w, float h, const TelemetrySnapshot&
 
         auto optBtn = [&](float x, float y, float bw, const wchar_t* lbl, bool active, const std::string& id, std::function<void()> fn) {
             D2D1_RECT_F br = D2D1::RectF(x, y, x + bw, y + 28.0f);
-            d2d::drawChip(rt_, brush_, fonts_.small, br, lbl,
+            d2d::drawChip(rt_, brush_, fonts_.smallTxt, br, lbl,
                           active ? theme::rgba(0x162C42) : (isHovered(id) ? theme::kBgChipHover : theme::kBgChip),
                           active ? theme::kAccentCpu : theme::kTextSecondary,
                           active ? theme::kAccentCpu : theme::kBorder);

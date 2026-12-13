@@ -15,7 +15,7 @@ struct FontPack {
     IDWriteTextFormat* title = nullptr;
     IDWriteTextFormat* label = nullptr;
     IDWriteTextFormat* labelBold = nullptr;
-    IDWriteTextFormat* small = nullptr;
+    IDWriteTextFormat* smallTxt = nullptr;
     IDWriteTextFormat* tiny = nullptr;
     IDWriteTextFormat* heroNum = nullptr;
     IDWriteTextFormat* bigNum = nullptr;
@@ -25,7 +25,7 @@ struct FontPack {
 
     void release() {
         auto rel = [](auto*& p) { if (p) { p->Release(); p = nullptr; } };
-        rel(brand); rel(title); rel(label); rel(labelBold); rel(small); rel(tiny);
+        rel(brand); rel(title); rel(label); rel(labelBold); rel(smallTxt); rel(tiny);
         rel(heroNum); rel(bigNum); rel(medNum); rel(monoSmall); rel(monoTiny);
     }
 
@@ -49,7 +49,7 @@ struct FontPack {
         mk(L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0f, &title);
         mk(L"Segoe UI", DWRITE_FONT_WEIGHT_NORMAL,    12.0f, &label);
         mk(L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.0f, &labelBold);
-        mk(L"Segoe UI", DWRITE_FONT_WEIGHT_NORMAL,    11.0f, &small);
+        mk(L"Segoe UI", DWRITE_FONT_WEIGHT_NORMAL,    11.0f, &smallTxt);
         mk(L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.0f, &tiny);
 
         mk(L"Consolas", DWRITE_FONT_WEIGHT_BOLD,      34.0f, &heroNum);

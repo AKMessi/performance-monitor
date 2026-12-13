@@ -113,9 +113,11 @@ bool DashboardWindow::create(HINSTANCE hInst, int nCmdShow) {
         nullptr, nullptr, hInst, this);
     if (!hwnd_) return false;
 
-    // Native Windows 10/11 Dark Titlebar
+    // Native Windows 10 (1809+) / Windows 11 Dark Titlebar
     BOOL dark = TRUE;
-    DwmSetWindowAttribute(hwnd_, kDwmwaUseImmersiveDarkMode, &dark, sizeof(dark));
+    if (FAILED(DwmSetWindowAttribute(hwnd_, kDwmwaUseImmersiveDarkMode, &dark, sizeof(dark)))) {
+        DwmSetWindowAttribute(hwnd_, 19 /*Win10 1809-1909 fallback*/, &dark, sizeof(dark));
+    }
 
     createDeviceResources();
     overlay_.create(hInst, d2dFactory_, dwFactory_);

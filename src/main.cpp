@@ -101,7 +101,15 @@ int runSelfTestAndDump(bool verboseDump, const std::string& dumpJsonPath) {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int nCmdShow) {
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    // Dynamically resolve PerMonitorV2 DPI awareness so PulseMon also runs on older Win10 1507/1607 & Server 2016
+    if (HMODULE u32 = GetModuleHandleW(L"user32.dll")) {
+        using SetDpiCtxFn = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
+        if (auto fn = reinterpret_cast<SetDpiCtxFn>(GetProcAddress(u32, "SetProcessDpiAwarenessContext"))) {
+            fn(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        } else {
+            SetProcessDPIAware();
+        }
+    }
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
     int argc = 0;

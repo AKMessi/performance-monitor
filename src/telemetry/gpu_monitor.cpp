@@ -21,6 +21,9 @@ std::string vendorNameFromId(uint32_t vid) {
         case 0x10DE: return "NVIDIA";
         case 0x1002: return "AMD";
         case 0x8086: return "Intel";
+        case 0x5143:
+        case 0x4D4F: return "Qualcomm";
+        case 0x106B: return "Apple";
         case 0x1414: return "Microsoft";
         default:     return "Unknown";
     }
@@ -437,6 +440,8 @@ void GpuMonitor::initDxgi() {
         info.vramDedicatedTotal = desc.DedicatedVideoMemory;
         info.vramSharedTotal = desc.SharedSystemMemory;
         info.isDiscrete = (desc.DedicatedVideoMemory >= 1536ULL * 1024ULL * 1024ULL) &&
+                          (desc.VendorId != 0x5143 && desc.VendorId != 0x4D4F) &&
+                          (info.name.find("Adreno") == std::string::npos) &&
                           (info.name.find("Vega") == std::string::npos || desc.DedicatedVideoMemory >= 3500ULL * 1024ULL * 1024ULL) &&
                           (info.name.find("UHD") == std::string::npos) &&
                           (info.name.find("Iris") == std::string::npos);

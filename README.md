@@ -4,7 +4,14 @@
 
 ## Download
 
-Grab the single standalone **`PulseMon.exe`** from [GitHub Releases](https://github.com/AKMessi/performance-monitor/releases).
+Grab the single standalone native executable for your architecture from [GitHub Releases](https://github.com/AKMessi/performance-monitor/releases):
+
+| File | Platform | Supported Systems |
+|---|---|---|
+| **`PulseMon-x64.exe`** | Windows x64 (64-bit) | Intel & AMD Desktops/Laptops, Windows 10 (1507–22H2), Windows 11, Server 2016–2025 |
+| **`PulseMon-arm64.exe`** | Windows ARM64 (Native) | Qualcomm Snapdragon X Elite / X Plus, Surface Pro ARM, Parallels / VMware Windows 11 ARM64 |
+
+*(Windows does not have a single PE binary format that runs natively on both x64 and ARM64 CPUs, so each release ships a dedicated native zero-dependency `.exe` for both architectures.)*
 
 ## Bare-Metal Architecture & Metrics
 

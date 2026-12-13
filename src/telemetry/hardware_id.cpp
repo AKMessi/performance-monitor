@@ -7,16 +7,22 @@
 #include <set>
 #include <map>
 
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+#define PULSEMON_ARCH_X86 1
 #if defined(_MSC_VER)
 #include <intrin.h>
 #else
 #include <cpuid.h>
+#endif
+#else
+#define PULSEMON_ARCH_X86 0
 #endif
 
 namespace pm {
 
 namespace {
 
+#if PULSEMON_ARCH_X86
 inline void cpuidEx(int out[4], int leaf, int subleaf = 0) {
 #if defined(_MSC_VER)
     __cpuidex(out, leaf, subleaf);
@@ -28,6 +34,39 @@ inline void cpuidEx(int out[4], int leaf, int subleaf = 0) {
     out[2] = static_cast<int>(c);
     out[3] = static_cast<int>(d);
 #endif
+}
+#endif
+
+std::string readRegistryCpuString(const wchar_t* valueName) {
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                      L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+                      0, KEY_READ, &hKey) != ERROR_SUCCESS) {
+        return {};
+    }
+    wchar_t buf[256] = {};
+    DWORD cb = sizeof(buf) - sizeof(wchar_t);
+    std::string out;
+    if (RegQueryValueExW(hKey, valueName, nullptr, nullptr, reinterpret_cast<LPBYTE>(buf), &cb) == ERROR_SUCCESS) {
+        out = trimCopy(wideToUtf8(buf));
+    }
+    RegCloseKey(hKey);
+    return out;
+}
+
+std::string collapseSpaces(const std::string& raw) {
+    std::string clean;
+    bool prevSpace = false;
+    for (char ch : raw) {
+        if (ch == ' ' || ch == '\t') {
+            if (!prevSpace) clean.push_back(' ');
+            prevSpace = true;
+        } else {
+            clean.push_back(ch);
+            prevSpace = false;
+        }
+    }
+    return trimCopy(clean);
 }
 
 struct RawSmbiosHeader {
@@ -87,6 +126,7 @@ std::string smbiosMemTypeToStr(uint8_t code) {
 }
 
 void probeCpuid(HardwareIdentity& hw) {
+#if PULSEMON_ARCH_X86
     int regs[4] = {};
     cpuidEx(regs, 0, 0);
     int maxBasicLeaf = regs[0];
@@ -151,20 +191,7 @@ void probeCpuid(HardwareIdentity& hw) {
             cpuidEx(regs, static_cast<int>(0x80000002 + i), 0);
             std::memcpy(brand + i * 16, regs, 16);
         }
-        // Collapse repeated spaces
-        std::string raw = trimCopy(brand);
-        std::string clean;
-        bool prevSpace = false;
-        for (char ch : raw) {
-            if (ch == ' ' || ch == '\t') {
-                if (!prevSpace) clean.push_back(' ');
-                prevSpace = true;
-            } else {
-                clean.push_back(ch);
-                prevSpace = false;
-            }
-        }
-        hw.cpuBrand = clean;
+        hw.cpuBrand = collapseSpaces(brand);
     }
 
     std::ostringstream oss;
@@ -173,6 +200,31 @@ void probeCpuid(HardwareIdentity& hw) {
         oss << isa[i];
     }
     hw.isaFlags = oss.str();
+#else
+    // Native Windows on ARM64 (Snapdragon X / Surface ARM / Apple Silicon VM / Ampere)
+    hw.cpuVendor = readRegistryCpuString(L"VendorIdentifier");
+    if (hw.cpuVendor.empty()) hw.cpuVendor = "ARM64";
+
+    hw.cpuBrand = collapseSpaces(readRegistryCpuString(L"ProcessorNameString"));
+    if (hw.cpuBrand.empty()) hw.cpuBrand = "ARM64 Processor";
+
+    std::vector<std::string> isa;
+    isa.push_back("ARM64");
+    if (IsProcessorFeaturePresent(29 /*PF_ARM_V8_INSTRUCTIONS_AVAILABLE*/))        isa.push_back("ARMv8");
+    if (IsProcessorFeaturePresent(19 /*PF_ARM_NEON_INSTRUCTIONS_AVAILABLE*/))      isa.push_back("NEON");
+    if (IsProcessorFeaturePresent(30 /*PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE*/)) isa.push_back("AES/SHA");
+    if (IsProcessorFeaturePresent(31 /*PF_ARM_V8_CRC32_INSTRUCTIONS_AVAILABLE*/))  isa.push_back("CRC32");
+    if (IsProcessorFeaturePresent(34 /*PF_ARM_V81_ATOMIC_INSTRUCTIONS_AVAILABLE*/))isa.push_back("LSE");
+    if (IsProcessorFeaturePresent(43 /*PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE*/))    isa.push_back("DotProd");
+    if (IsProcessorFeaturePresent(46 /*PF_ARM_SVE_INSTRUCTIONS_AVAILABLE*/))       isa.push_back("SVE");
+
+    std::ostringstream oss;
+    for (size_t i = 0; i < isa.size(); ++i) {
+        if (i) oss << " / ";
+        oss << isa[i];
+    }
+    hw.isaFlags = oss.str();
+#endif
 }
 
 void probeTopology(HardwareIdentity& hw) {
@@ -314,6 +366,14 @@ void probeSmbios(HardwareIdentity& hw) {
         } else if (type == 4 && len >= 0x18) {
             std::string sock = getSmbiosString(strStart, strEnd, ptr[4]);
             if (!sock.empty() && hw.cpuSocket.empty()) hw.cpuSocket = sock;
+            std::string smbiosCpuVer = getSmbiosString(strStart, strEnd, ptr[0x10]);
+            if (!smbiosCpuVer.empty() && (hw.cpuBrand.empty() || hw.cpuBrand == "ARM64 Processor")) {
+                hw.cpuBrand = collapseSpaces(smbiosCpuVer);
+            }
+            std::string smbiosCpuMfg = getSmbiosString(strStart, strEnd, ptr[0x07]);
+            if (!smbiosCpuMfg.empty() && (hw.cpuVendor.empty() || hw.cpuVendor == "ARM64")) {
+                hw.cpuVendor = smbiosCpuMfg;
+            }
             uint16_t maxSpd = readU16(ptr + 0x14);
             uint16_t curSpd = readU16(ptr + 0x16);
             if (hw.baseClockMhz == 0 && curSpd > 400 && curSpd < 10000) hw.baseClockMhz = curSpd;

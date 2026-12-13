@@ -1,5 +1,6 @@
 #include "telemetry/power_monitor.h"
 
+#include <winioctl.h>
 #include <powrprof.h>
 #include <setupapi.h>
 #include <batclass.h>

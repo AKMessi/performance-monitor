@@ -168,7 +168,7 @@ void probeCpuid(HardwareIdentity& hw) {
 
     std::ostringstream oss;
     for (size_t i = 0; i < isa.size(); ++i) {
-        if (i) oss << " · ";
+        if (i) oss << " / ";
         oss << isa[i];
     }
     hw.isaFlags = oss.str();
@@ -280,7 +280,7 @@ void probeTopology(HardwareIdentity& hw) {
 }
 
 void probeSmbios(HardwareIdentity& hw) {
-    const DWORD sig = 'RSMB';
+    const DWORD sig = 0x52534D42; // 'RSMB'
     UINT sz = GetSystemFirmwareTable(sig, 0, nullptr, 0);
     if (sz < sizeof(RawSmbiosHeader)) return;
 
@@ -330,6 +330,16 @@ void probeSmbios(HardwareIdentity& hw) {
                     dimm.sizeBytes = static_cast<uint64_t>(sizeField) * 1024ULL * 1024ULL;
                 }
                 dimm.deviceLocator = getSmbiosString(strStart, strEnd, ptr[0x10]);
+                std::string bankLoc = (len >= 0x12) ? getSmbiosString(strStart, strEnd, ptr[0x11]) : "";
+                if (!bankLoc.empty() && bankLoc != "Unknown" && bankLoc != "None" && bankLoc != dimm.deviceLocator) {
+                    // Compact e.g. "P0 CHANNEL A" -> "CH-A / DIMM 1"
+                    size_t chPos = bankLoc.find("CHANNEL");
+                    if (chPos != std::string::npos && chPos + 8 < bankLoc.size()) {
+                        dimm.deviceLocator = "CH-" + trimCopy(bankLoc.substr(chPos + 7)) + " " + dimm.deviceLocator;
+                    } else if (bankLoc.size() <= 14) {
+                        dimm.deviceLocator = bankLoc + " " + dimm.deviceLocator;
+                    }
+                }
                 dimm.typeStr = smbiosMemTypeToStr(ptr[0x12]);
                 if (len >= 0x17) dimm.maxSpeedMTs = readU16(ptr + 0x15);
                 if (len >= 0x18) dimm.manufacturer = getSmbiosString(strStart, strEnd, ptr[0x17]);

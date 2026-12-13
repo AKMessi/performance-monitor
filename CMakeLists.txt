@@ -42,7 +42,6 @@ target_compile_definitions(PulseMon PRIVATE
     NOMINMAX
     WINVER=0x0A00
     _WIN32_WINNT=0x0A00
-    PULSEMON_VERSION_STR="1.0.0"
 )
 
 if(MSVC)
@@ -57,7 +56,7 @@ if(MSVC)
 else()
     # MinGW-w64 UCRT static standalone build
     target_compile_options(PulseMon PRIVATE
-        -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-parameter
+        -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-parameter -Wno-cast-function-type
         -finput-charset=UTF-8 -fexec-charset=UTF-8
         $<$<CONFIG:Release>:-O3 -flto -ffunction-sections -fdata-sections -DNDEBUG>
     )
@@ -86,6 +85,7 @@ target_link_libraries(PulseMon PRIVATE
     pdh
     powrprof
     iphlpapi
+    ws2_32
     psapi
     setupapi
     wbemuuid

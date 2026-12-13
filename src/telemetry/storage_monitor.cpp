@@ -1,7 +1,9 @@
 #include "telemetry/storage_monitor.h"
 
 #include <winioctl.h>
+#if __has_include(<ntddstor.h>)
 #include <ntddstor.h>
+#endif
 #include <pdhmsg.h>
 #include <cstring>
 #include <cwchar>
@@ -66,7 +68,7 @@ void StorageMonitor::init() {
         if (ok1 || ok2) {
             PdhCollectQueryData(pdhQuery_);
             pdhReady_ = true;
-            pdhFirstCollect_ = true;
+            pdhFirstCollect_ = false; // Initial baseline already collected above!
         } else {
             PdhCloseQuery(pdhQuery_);
             pdhQuery_ = nullptr;
@@ -230,7 +232,26 @@ void StorageMonitor::sample(StorageTelemetry& out) {
 
     double sumR = 0.0, sumW = 0.0, sumIops = 0.0, maxAct = 0.0, latSum = 0.0;
     int latCnt = 0;
-    for (const auto& d : out.disks) {
+    for (auto& d : out.disks) {
+        // Non-admin fallback for physical drive capacity: sum mounted volume sizes from drive letters
+        if (d.capacityBytes == 0 && !d.letters.empty()) {
+            uint64_t volSum = 0;
+            size_t pos = 0;
+            while (pos < d.letters.size()) {
+                size_t col = d.letters.find(':', pos);
+                if (col == std::string::npos || col == 0) break;
+                char drv = d.letters[col - 1];
+                if ((drv >= 'A' && drv <= 'Z') || (drv >= 'a' && drv <= 'z')) {
+                    wchar_t root[4] = { static_cast<wchar_t>(drv), L':', L'\\', L'\0' };
+                    ULARGE_INTEGER totalBytes{};
+                    if (GetDiskFreeSpaceExW(root, nullptr, &totalBytes, nullptr)) {
+                        volSum += totalBytes.QuadPart;
+                    }
+                }
+                pos = col + 1;
+            }
+            if (volSum > 0) d.capacityBytes = volSum;
+        }
         sumR += d.readMBs;
         sumW += d.writeMBs;
         sumIops += d.iops;

@@ -202,10 +202,26 @@ void FpsMonitor::etwThreadMain() {
     }
     sessionHandle_ = hSession;
 
-    // Enable DXGI, D3D9, and DxgKrnl providers (minimal keywords for near-zero overhead!)
-    EnableTraceEx2(hSession, &kGuidDxgi, EVENT_CONTROL_CODE_ENABLE_PROVIDER, TRACE_LEVEL_INFORMATION, 0x1, 0, 0, nullptr);
-    EnableTraceEx2(hSession, &kGuidD3d9, EVENT_CONTROL_CODE_ENABLE_PROVIDER, TRACE_LEVEL_INFORMATION, 0x1, 0, 0, nullptr);
-    EnableTraceEx2(hSession, &kGuidDxgKrnl, EVENT_CONTROL_CODE_ENABLE_PROVIDER, TRACE_LEVEL_INFORMATION, 0x40 /*Present*/, 0, 0, nullptr);
+    // Exact OS-verified ETW provider keywords (confirmed via `logman query providers`):
+    //   Microsoft-Windows-DXGI:    0x2 (Events -> Present_Start=42, PresentMPO_Start=55)
+    //   Microsoft-Windows-D3D9:    0x2 (Events -> Present_Start=1)
+    //   Microsoft-Windows-DxgKrnl: 0x08000000 (Present) | 0x1 (Base) -> Vulkan/OpenGL/DX Present=184
+    ULONG stDxgi = EnableTraceEx2(hSession, &kGuidDxgi, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+                                  TRACE_LEVEL_VERBOSE, 0x2ULL, 0, 0, nullptr);
+    ULONG stD3d9 = EnableTraceEx2(hSession, &kGuidD3d9, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+                                  TRACE_LEVEL_VERBOSE, 0x2ULL, 0, 0, nullptr);
+    ULONG stDxgk = EnableTraceEx2(hSession, &kGuidDxgKrnl, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+                                  TRACE_LEVEL_INFORMATION, 0x08000001ULL, 0, 0, nullptr);
+
+    if (stDxgi != ERROR_SUCCESS && stD3d9 != ERROR_SUCCESS && stDxgk != ERROR_SUCCESS) {
+        if (stDxgi == ERROR_ACCESS_DENIED || stDxgk == ERROR_ACCESS_DENIED) {
+            etwDenied_.store(true);
+        }
+        ControlTraceW(hSession, kEtwSessionName, props, EVENT_TRACE_CONTROL_STOP);
+        sessionHandle_ = 0;
+        etwActive_.store(false);
+        return;
+    }
 
     EVENT_TRACE_LOGFILEW logFile{};
     logFile.LoggerName = const_cast<LPWSTR>(kEtwSessionName);

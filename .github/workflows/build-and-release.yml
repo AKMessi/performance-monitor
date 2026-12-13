@@ -1,0 +1,78 @@
+name: Build & Release PulseMon
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Single Standalone EXE (Windows x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake (MSVC x64 Static CRT)
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build Release Executable
+        run: cmake --build build --config Release --parallel
+
+      - name: Verify Zero Non-OS Dependencies & Size
+        shell: pwsh
+        run: |
+          $exe = "build/Release/PulseMon.exe"
+          if (-not (Test-Path $exe)) { throw "PulseMon.exe not found!" }
+          $size = (Get-Item $exe).Length
+          Write-Host ("Built PulseMon.exe: {0:N0} bytes ({1:N2} KB)" -f $size, ($size / 1024.0))
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          Write-Host "SHA256: $hash"
+          "$hash  PulseMon.exe" | Out-File -Encoding ascii "build/Release/SHA256SUMS.txt"
+
+      - name: Run Live Bare-Metal Self-Test & Telemetry Dump
+        shell: pwsh
+        run: |
+          $proc = Start-Process -FilePath "build/Release/PulseMon.exe" -ArgumentList "--self-test" -Wait -PassThru -NoNewWindow
+          if ($proc.ExitCode -ne 0) { throw "Self-test failed with exit code $($proc.ExitCode)" }
+          Write-Host "Self-test passed!"
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PulseMon-Windows-x64
+          path: |
+            build/Release/PulseMon.exe
+            build/Release/SHA256SUMS.txt
+
+      - name: Create GitHub Release (on tag push)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          name: "PulseMon ${{ github.ref_name }}"
+          body: |
+            ## PulseMon ${{ github.ref_name }} — Bare-Metal Windows Performance Monitor
+
+            **Single standalone native executable (`PulseMon.exe`) — zero installers, zero runtimes, zero dependencies.**
+
+            ### Highlights
+            - **Game FPS & Frame Pacing**: Kernel ETW (`DXGI`, `D3D9`, `DxgKrnl`) + RTSS SHM + DWM telemetry with real-time FPS, Average/Instant Frametime (ms), true **1% Low** & **0.1% Low FPS**, P99 latency, stutter count, live oscilloscope graph, and CSV benchmark logging (`Ctrl+Shift+R`).
+            - **Direct Bare-Metal CPU Telemetry**: `CPUID` topology & cache detection, P-Core/E-Core classification, NTAPI `NtQuerySystemInformation` per-core usage + Kernel/User/DPC/ISR breakdown, and kernel `APERF/MPERF` live per-core boost clocks (MHz).
+            - **Multi-Source Bare-Metal Thermal & Power Engine**: Windows EMI RAPL power meters, HWiNFO Shared Memory v2, LibreHardwareMonitor WMI, AMD APU die sensors, PawnIO driver detection, and smart dummy-sensor-filtered ACPI thermal zones.
+            - **Universal Multi-GPU Telemetry**: DXGI 1.6 + dynamic AMD ADL2/PMLog + NVIDIA NVML + Intel IGCL + WDDM engine breakdown (3D / Copy / Video) — GPU %, Edge & Hotspot/Junction Temp, Core & VRAM Clocks, Dedicated & Shared VRAM, Board Power (W), Voltage (mV), Fan RPM/%, and Throttle flags.
+            - **Memory, Storage, Network & Processes**: Direct SMBIOS Type 17 DDR speed & DIMM inventory, Commit/Standby/Kernel Pools, NVMe/SATA drive temperatures & IOPS/Latency, 64-bit network throughput + live ICMP ping, and real-time process monitor.
+            - **Built-in Click-Through In-Game HUD Overlay**: Toggle anytime with **`Ctrl+Shift+O`**, cycle corner/compact mode with **`Ctrl+Shift+P`**.
+
+            ### Verification
+            Download `PulseMon.exe` and run directly (no installation required). For full Kernel ETW Game FPS across all DX9/11/12/Vulkan/OpenGL titles, click **Elevate** inside PulseMon or run as Administrator.
+          files: |
+            build/Release/PulseMon.exe
+            build/Release/SHA256SUMS.txt

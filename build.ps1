@@ -11,7 +11,7 @@ Set-Location $root
 if ($Clean -and (Test-Path "build")) {
     Remove-Item -Recurse -Force "build"
 }
-New-Item -ItemType Directory -Force -Path "build", "dist" | Out-Null
+New-Item -ItemType Directory -Force -Path "build\obj", "dist" | Out-Null
 
 $sources = @(
     "src/main.cpp",
@@ -33,14 +33,80 @@ $sources = @(
 
 $gpp = Get-Command g++ -ErrorAction SilentlyContinue
 if ($gpp) {
-    Write-Host "[PulseMon] Building single standalone EXE with MinGW-w64 g++ ($Config)..." -ForegroundColor Cyan
+    Write-Host "[PulseMon] Building single standalone EXE with MinGW-w64 g++ ($Config, parallel)..." -ForegroundColor Cyan
     & windres "resources/PulseMon.rc" -O coff -o "build/PulseMon.res"
     if ($LASTEXITCODE -ne 0) { throw "windres failed" }
 
     $optFlags = if ($Config -eq "Release") {
-        @("-O3", "-DNDEBUG", "-ffunction-sections", "-fdata-sections", "-s", "-Wl,--gc-sections")
+        @("-O3", "-DNDEBUG", "-ffunction-sections", "-fdata-sections")
     } else {
         @("-O0", "-g")
+    }
+
+    $commonFlags = @(
+        "-std=c++20",
+        "-DUNICODE", "-D_UNICODE", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX",
+        "-DWINVER=0x0A00", "-D_WIN32_WINNT=0x0A00",
+        "-Isrc",
+        "-Wall", "-Wextra", "-Wno-missing-field-initializers", "-Wno-unused-parameter", "-Wno-cast-function-type",
+        "-finput-charset=UTF-8", "-fexec-charset=UTF-8"
+    ) + $optFlags
+
+    # Compile object files in parallel (up to CPU logical core count)
+    $maxJobs = [Math]::Max(2, [Environment]::ProcessorCount)
+    $jobs = @()
+    $objs = @()
+
+    foreach ($src in $sources) {
+        $base = ($src -replace '[\\/]', '_') -replace '\.cpp$', '.o'
+        $obj = "build/obj/$base"
+        $objs += $obj
+
+        # Skip up-to-date objects unless Clean
+        $needCompile = $Clean -or -not (Test-Path $obj)
+        if (-not $needCompile) {
+            $objTime = (Get-Item $obj).LastWriteTimeUtc
+            $srcTime = (Get-Item $src).LastWriteTimeUtc
+            if ($srcTime -gt $objTime) { $needCompile = $true }
+        }
+        if (-not $needCompile) { continue }
+
+        while (($jobs | Where-Object { -not $_.Proc.HasExited }).Count -ge $maxJobs) {
+            Start-Sleep -Milliseconds 40
+        }
+
+        $argList = ($commonFlags + @("-c", $src, "-o", $obj)) -join " "
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $gpp.Source
+        $psi.Arguments = $argList
+        $psi.WorkingDirectory = $root
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        $jobs += [PSCustomObject]@{ Src = $src; Proc = $proc }
+    }
+
+    $failed = $false
+    foreach ($j in $jobs) {
+        $stdout = $j.Proc.StandardOutput.ReadToEnd()
+        $stderr = $j.Proc.StandardError.ReadToEnd()
+        $j.Proc.WaitForExit()
+        if ($stdout) { Write-Host $stdout }
+        if ($stderr) { Write-Host $stderr }
+        if ($j.Proc.ExitCode -ne 0) {
+            Write-Host "[ERROR] Failed compiling $($j.Src)" -ForegroundColor Red
+            $failed = $true
+        }
+    }
+    if ($failed) { throw "Compilation failed" }
+
+    $linkFlags = @(
+        "-municode", "-mwindows",
+        "-static", "-static-libgcc", "-static-libstdc++"
+    )
+    if ($Config -eq "Release") {
+        $linkFlags += @("-s", "-Wl,--gc-sections")
     }
 
     $libs = @(
@@ -51,18 +117,9 @@ if ($gpp) {
         "-lwbemuuid", "-ltdh", "-lntdll", "-lwinmm", "-lwindowscodecs", "-luxtheme"
     )
 
-    $args = @(
-        "-std=c++20", "-municode", "-mwindows",
-        "-DUNICODE", "-D_UNICODE", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX",
-        "-DWINVER=0x0A00", "-D_WIN32_WINNT=0x0A00", '-DPULSEMON_VERSION_STR="1.0.0"',
-        "-Isrc",
-        "-Wall", "-Wextra", "-Wno-missing-field-initializers", "-Wno-unused-parameter",
-        "-finput-charset=UTF-8", "-fexec-charset=UTF-8",
-        "-static", "-static-libgcc", "-static-libstdc++"
-    ) + $optFlags + $sources + @("build/PulseMon.res", "-o", "dist/PulseMon.exe") + $libs
-
-    & g++ @args
-    if ($LASTEXITCODE -ne 0) { throw "g++ build failed" }
+    Write-Host "[PulseMon] Linking dist/PulseMon.exe..." -ForegroundColor Cyan
+    & g++ @linkFlags @objs "build/PulseMon.res" -o "dist/PulseMon.exe" @libs
+    if ($LASTEXITCODE -ne 0) { throw "g++ link failed" }
 
     $info = Get-Item "dist/PulseMon.exe"
     Write-Host ("[PulseMon] Built dist/PulseMon.exe ({0:N0} bytes / {1:N2} KB)" -f $info.Length, ($info.Length / 1024.0)) -ForegroundColor Green

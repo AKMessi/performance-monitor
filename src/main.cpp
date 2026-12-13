@@ -25,8 +25,8 @@ int runSelfTestAndDump(bool verboseDump, const std::string& dumpJsonPath) {
     pm::TelemetryEngine engine;
     engine.start(250);
 
-    // Wait 1.6s to allow delta/rate counters & PDH to settle accurately
-    Sleep(1600);
+    // Wait 2.4s so multiple delta/rate & PDH counter samples settle accurately
+    Sleep(2400);
     pm::TelemetrySnapshot s = engine.getSnapshot();
 
     bool ok = true;
@@ -176,21 +176,25 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int nCmdShow) {
                 Sleep(15);
             }
         };
-        pumpMs(1600);
+        pumpMs(4500);
         dashboard.switchTab(pm::DashboardTab::Overview);
-        pumpMs(250);
+        pumpMs(150);
         dashboard.captureToPng(screenshotPrefix + L"_overview.png");
 
         dashboard.switchTab(pm::DashboardTab::CpuCores);
-        pumpMs(200);
+        pumpMs(100);
         dashboard.captureToPng(screenshotPrefix + L"_cpucores.png");
 
         dashboard.switchTab(pm::DashboardTab::GpusHardware);
-        pumpMs(200);
+        pumpMs(100);
         dashboard.captureToPng(screenshotPrefix + L"_gpus.png");
 
+        dashboard.switchTab(pm::DashboardTab::Processes);
+        pumpMs(100);
+        dashboard.captureToPng(screenshotPrefix + L"_processes.png");
+
         dashboard.switchTab(pm::DashboardTab::Settings);
-        pumpMs(200);
+        pumpMs(100);
         dashboard.captureToPng(screenshotPrefix + L"_settings.png");
     } else {
         exitCode = dashboard.runMessageLoop();

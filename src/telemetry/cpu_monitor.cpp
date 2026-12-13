@@ -194,7 +194,7 @@ void CpuMonitor::initPdhCounters() {
     if (ok1 && ok2) {
         PdhCollectQueryData(pdhQuery_);
         pdhReady_ = true;
-        pdhFirstCollect_ = true;
+        pdhFirstCollect_ = false; // Initial baseline already collected above!
     } else {
         PdhCloseQuery(pdhQuery_);
         pdhQuery_ = nullptr;

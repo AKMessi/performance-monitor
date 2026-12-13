@@ -4,6 +4,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
+#include <cwchar>
 #include <cctype>
 #include <sstream>
 #include <iomanip>
@@ -484,7 +485,7 @@ void GpuMonitor::initWddmPdh() {
     if (ok1 || ok2) {
         PdhCollectQueryData(pdhQuery_);
         pdhReady_ = true;
-        pdhFirstCollect_ = true;
+        pdhFirstCollect_ = false; // Initial baseline already collected above!
     } else {
         PdhCloseQuery(pdhQuery_);
         pdhQuery_ = nullptr;
@@ -958,6 +959,13 @@ void GpuMonitor::sampleAdl(std::vector<GpuTelemetry>& gpus) {
                 }
                 if (ps.iCurrentBusSpeed > 0) g.pcieGen = static_cast<uint32_t>(ps.iCurrentBusSpeed);
                 if (ps.iCurrentBusLanes > 0) g.pcieWidth = static_cast<uint32_t>(ps.iCurrentBusLanes);
+            }
+        }
+
+        if (adl_->dedVramGet && g.vramDedicatedUsed == 0) {
+            int vramMb = 0;
+            if (adl_->dedVramGet(adl_->context, pg.adapterIndex, &vramMb) == 0 && vramMb > 0) {
+                g.vramDedicatedUsed = static_cast<uint64_t>(vramMb) * 1024ULL * 1024ULL;
             }
         }
 

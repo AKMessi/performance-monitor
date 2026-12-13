@@ -134,7 +134,7 @@ bool DashboardWindow::create(HINSTANCE hInst, int nCmdShow) {
 }
 
 bool DashboardWindow::createDeviceResources() {
-    if (rt_) return true;
+    if (hwndRt_) return true;
     if (!hwnd_ || !d2dFactory_) return false;
 
     RECT rc{};
@@ -145,17 +145,19 @@ bool DashboardWindow::createDeviceResources() {
 
     D2D1_RENDER_TARGET_PROPERTIES rtProps = D2D1::RenderTargetProperties();
     D2D1_HWND_RENDER_TARGET_PROPERTIES hwndProps = D2D1::HwndRenderTargetProperties(hwnd_, sz);
-    HRESULT hr = d2dFactory_->CreateHwndRenderTarget(rtProps, hwndProps, &rt_);
-    if (FAILED(hr) || !rt_) return false;
+    HRESULT hr = d2dFactory_->CreateHwndRenderTarget(rtProps, hwndProps, &hwndRt_);
+    if (FAILED(hr) || !hwndRt_) return false;
 
+    rt_ = hwndRt_;
     rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
     rt_->CreateSolidColorBrush(theme::kTextPrimary, &brush_);
     return true;
 }
 
 void DashboardWindow::discardDeviceResources() {
-    if (brush_) { brush_->Release(); brush_ = nullptr; }
-    if (rt_)    { rt_->Release(); rt_ = nullptr; }
+    if (brush_)  { brush_->Release(); brush_ = nullptr; }
+    if (hwndRt_) { hwndRt_->Release(); hwndRt_ = nullptr; }
+    rt_ = nullptr;
 }
 
 void DashboardWindow::registerHotkeys() {
@@ -217,10 +219,10 @@ LRESULT CALLBACK DashboardWindow::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
 LRESULT DashboardWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_SIZE: {
-            if (rt_) {
+            if (hwndRt_) {
                 UINT w = std::max<UINT>(1, LOWORD(lp));
                 UINT h = std::max<UINT>(1, HIWORD(lp));
-                rt_->Resize(D2D1::SizeU(w, h));
+                hwndRt_->Resize(D2D1::SizeU(w, h));
             }
             InvalidateRect(hwnd_, nullptr, FALSE);
             return 0;
@@ -344,7 +346,7 @@ LRESULT DashboardWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
     }
-    return DefWindowProcW(hwnd, msg, wp, lp);
+    return DefWindowProcW(hwnd_, msg, wp, lp);
 }
 
 void DashboardWindow::onTimer() {
@@ -523,8 +525,8 @@ void DashboardWindow::drawHeader(float w, const TelemetrySnapshot& s) {
         rx -= (cw + 8.0f);
     }
 
-    // 3. Elevate Button (only when not admin)
-    if (!s.hw.isAdmin && rx > tx + 115.0f) {
+    // 3. Elevate Button (only shown when ETW isn't active & not admin)
+    if (!s.hw.isAdmin && !s.status.etwFpsOk && rx > tx + 115.0f) {
         float cw = 118.0f;
         D2D1_RECT_F cr = D2D1::RectF(rx - cw, 13.0f, rx, 41.0f);
         D2D1_COLOR_F bg = isHovered("btn_elev") ? theme::rgba(0x3B2B0E) : theme::rgba(0x281D0A);
@@ -535,10 +537,12 @@ void DashboardWindow::drawHeader(float w, const TelemetrySnapshot& s) {
                 DestroyWindow(hwnd_);
             }
         });
-    } else if (s.hw.isAdmin && rx > tx + 100.0f) {
-        float cw = 98.0f;
+    } else if ((s.hw.isAdmin || s.status.etwFpsOk) && rx > tx + 100.0f) {
+        float cw = 104.0f;
         D2D1_RECT_F cr = D2D1::RectF(rx - cw, 13.0f, rx, 41.0f);
-        d2d::drawChip(rt_, brush_, fonts_.tiny, cr, L"★ BARE-METAL", theme::rgba(0x0D2C26), theme::kAccentFps, theme::rgba(0x10E88A, 0.5f));
+        d2d::drawChip(rt_, brush_, fonts_.tiny, cr,
+                      s.hw.isAdmin ? L"★ BARE-METAL" : L"★ ETW ACTIVE",
+                      theme::rgba(0x0D2C26), theme::kAccentFps, theme::rgba(0x10E88A, 0.5f));
     }
 }
 
@@ -592,13 +596,13 @@ void DashboardWindow::drawOverviewTab(float w, float h, const TelemetrySnapshot&
         // Big Hero FPS Display
         if (s.fps.active) {
             std::swprintf(buf, 128, L"%.0f", s.fps.fps);
-            d2d::drawText(rt_, brush_, fonts_.heroNum, buf, D2D1::RectF(r.left + 14.0f, cy, r.left + 120.0f, cy + 44.0f), theme::kAccentFps);
-            d2d::drawText(rt_, brush_, fonts_.labelBold, L"FPS", D2D1::RectF(r.left + 116.0f, cy + 16.0f, r.left + 150.0f, cy + 38.0f), theme::kTextSecondary);
+            d2d::drawText(rt_, brush_, fonts_.heroNum, buf, D2D1::RectF(r.left + 14.0f, cy, r.left + 102.0f, cy + 44.0f), theme::kAccentFps);
+            d2d::drawText(rt_, brush_, fonts_.labelBold, L"FPS", D2D1::RectF(r.left + 98.0f, cy + 16.0f, r.left + 132.0f, cy + 38.0f), theme::kTextSecondary);
 
             std::swprintf(buf, 128, L"%.2f ms", s.fps.frametimeMs);
-            d2d::drawText(rt_, brush_, fonts_.medNum, buf, D2D1::RectF(r.left + 150.0f, cy + 2.0f, r.right - 14.0f, cy + 24.0f), theme::kTextPrimary, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            d2d::drawText(rt_, brush_, fonts_.medNum, buf, D2D1::RectF(r.left + 132.0f, cy + 2.0f, r.right - 14.0f, cy + 24.0f), theme::kTextPrimary, DWRITE_TEXT_ALIGNMENT_TRAILING);
             d2d::drawText(rt_, brush_, fonts_.small, utf8ToWide(s.fps.processName),
-                          D2D1::RectF(r.left + 150.0f, cy + 24.0f, r.right - 14.0f, cy + 42.0f), theme::kAccentFps, DWRITE_TEXT_ALIGNMENT_TRAILING);
+                          D2D1::RectF(r.left + 132.0f, cy + 24.0f, r.right - 14.0f, cy + 42.0f), theme::kAccentFps, DWRITE_TEXT_ALIGNMENT_TRAILING);
         } else {
             d2d::drawText(rt_, brush_, fonts_.heroNum, L"--", D2D1::RectF(r.left + 14.0f, cy, r.left + 84.0f, cy + 44.0f), theme::kTextMuted);
             d2d::drawText(rt_, brush_, fonts_.labelBold, L"FPS", D2D1::RectF(r.left + 84.0f, cy + 16.0f, r.left + 120.0f, cy + 38.0f), theme::kTextMuted);
@@ -1091,26 +1095,27 @@ void DashboardWindow::drawCpuCoresTab(float w, float h, const TelemetrySnapshot&
         y += 118.0f;
     }
 
-    // Per-Core Live Grid
-    float graphH = 128.0f;
-    float gridH = std::max(180.0f, h - y - graphH - pad - 14.0f);
+    // Per-Core Live Grid (auto-sized cleanly to core rows so bottom graphs fill remaining space!)
+    size_t n = s.cpu.cores.size();
+    int cols = (n <= 4) ? static_cast<int>(n) : (n <= 8 ? 4 : (n <= 16 ? 4 : (n <= 32 ? 8 : 12)));
+    cols = std::max(1, cols);
+    int rows = std::max(1, static_cast<int>((n + cols - 1) / cols));
+    float availBottomH = std::max(320.0f, h - y - pad);
+    float desiredGridH = 54.0f + rows * 114.0f + (rows - 1) * 8.0f;
+    float gridH = std::clamp(desiredGridH, 168.0f, availBottomH - 160.0f);
     {
         D2D1_RECT_F gr = D2D1::RectF(pad, y, w - pad, y + gridH);
         d2d::drawRoundedCard(rt_, brush_, gr, 10.0f, theme::kBgCard, theme::kBorder);
         d2d::drawText(rt_, brush_, fonts_.title, L"PER-CORE LIVE UTILIZATION & EFFECTIVE FREQUENCY (APERF/MPERF)",
                       D2D1::RectF(gr.left + 14.0f, gr.top + 10.0f, gr.right - 14.0f, gr.top + 28.0f), theme::kTextPrimary);
 
-        size_t n = s.cpu.cores.size();
-        int cols = (n <= 4) ? static_cast<int>(n) : (n <= 8 ? 4 : (n <= 16 ? 4 : (n <= 32 ? 8 : 12)));
-        cols = std::max(1, cols);
-        int rows = static_cast<int>((n + cols - 1) / cols);
         float cgap = 8.0f;
         float innerX = gr.left + 14.0f;
         float innerY = gr.top + 36.0f;
         float innerW = (gr.right - gr.left) - 28.0f;
         float innerH = (gr.bottom - innerY) - 14.0f;
         float cw = (innerW - cgap * (cols - 1)) / cols;
-        float ch = std::min(120.0f, (innerH - cgap * (rows - 1)) / std::max(1, rows));
+        float ch = std::min(116.0f, (innerH - cgap * (rows - 1)) / rows);
 
         wchar_t buf[96];
         for (size_t i = 0; i < n; ++i) {
@@ -1228,8 +1233,14 @@ void DashboardWindow::drawGpusHardwareTab(float w, float h, const TelemetrySnaps
             line(L"Temperatures", L"--", theme::kTextMuted);
         }
 
-        if (g.hasPower || g.hasVoltage) {
-            std::swprintf(buf, 128, L"%.1f W  ·  %.0f mV", g.hasPower ? g.powerW : 0.0, g.hasVoltage ? g.voltageMv : 0.0);
+        if (g.hasPower && g.hasVoltage) {
+            std::swprintf(buf, 128, L"%.1f W  ·  %.0f mV", g.powerW, g.voltageMv);
+            line(L"Power / Voltage", buf, theme::kAccentMem);
+        } else if (g.hasPower) {
+            std::swprintf(buf, 128, L"%.1f W", g.powerW);
+            line(L"Power / Voltage", buf, theme::kAccentMem);
+        } else if (g.hasVoltage) {
+            std::swprintf(buf, 128, L"%.0f mV", g.voltageMv);
             line(L"Power / Voltage", buf, theme::kAccentMem);
         } else {
             line(L"Power / Voltage", L"--", theme::kTextMuted);
@@ -1280,12 +1291,13 @@ void DashboardWindow::drawGpusHardwareTab(float w, float h, const TelemetrySnaps
 
         for (const auto& d : s.hw.dimms) {
             if (cy + 20.0f > r.bottom - 10.0f) break;
+            std::string mfg = (d.manufacturer.empty() || d.manufacturer == "Unknown") ? "" : (d.manufacturer + " ");
             wchar_t dbuf[192];
-            std::swprintf(dbuf, 192, L"%-10hs  %ls  %hs @ %u MT/s   %hs %hs",
+            std::swprintf(dbuf, 192, L"%-14hs  %ls  %hs @ %u MT/s   %hs%hs",
                           d.deviceLocator.c_str(),
                           theme::fmtBytesGB(d.sizeBytes).c_str(),
                           d.typeStr.c_str(), d.speedMTs,
-                          d.manufacturer.c_str(), d.partNumber.c_str());
+                          mfg.c_str(), d.partNumber.c_str());
             d2d::drawText(rt_, brush_, fonts_.monoSmall, dbuf,
                           D2D1::RectF(r.left + 14.0f, cy, r.right - 14.0f, cy + 20.0f), theme::kTextPrimary);
             cy += 22.0f;
@@ -1303,10 +1315,11 @@ void DashboardWindow::drawGpusHardwareTab(float w, float h, const TelemetrySnaps
         for (const auto& d : s.storage.disks) {
             if (cy + 22.0f > r.bottom - 65.0f) break;
             wchar_t dbuf[192];
+            std::wstring capS = (d.capacityBytes > 0) ? theme::fmtBytesGB(d.capacityBytes) : L"--";
             std::wstring tempS = d.hasTemp ? theme::fmtTemp(d.tempC, config_.useFahrenheit) : L"--";
-            std::swprintf(dbuf, 192, L"[%hs] %-24hs %ls  ·  R %.1f / W %.1f MB/s  ·  %ls",
-                          d.busType.c_str(), d.model.substr(0, 24).c_str(),
-                          theme::fmtBytesGB(d.capacityBytes).c_str(),
+            std::swprintf(dbuf, 192, L"[%hs] %-22hs %8ls  ·  R %.1f / W %.1f MB/s  ·  %ls",
+                          d.busType.c_str(), d.model.substr(0, 22).c_str(),
+                          capS.c_str(),
                           d.readMBs, d.writeMBs, tempS.c_str());
             d2d::drawText(rt_, brush_, fonts_.monoSmall, dbuf,
                           D2D1::RectF(r.left + 14.0f, cy, r.right - 14.0f, cy + 20.0f), theme::kTextPrimary);
@@ -1628,69 +1641,82 @@ int DashboardWindow::runMessageLoop() {
 }
 
 bool DashboardWindow::captureToPng(const std::wstring& path) {
-    if (!hwnd_) return false;
-    // Force an immediate fresh paint
+    if (!d2dFactory_) return false;
     latestSnap_ = engine_.getSnapshot();
-    InvalidateRect(hwnd_, nullptr, FALSE);
-    UpdateWindow(hwnd_);
 
-    RECT rc{};
-    GetClientRect(hwnd_, &rc);
-    int w = rc.right - rc.left;
-    int h = rc.bottom - rc.top;
-    if (w <= 0 || h <= 0) return false;
-
-    HDC wndDc = GetDC(hwnd_);
-    HDC memDc = CreateCompatibleDC(wndDc);
-    HBITMAP hBmp = CreateCompatibleBitmap(wndDc, w, h);
-    HGDIOBJ old = SelectObject(memDc, hBmp);
-    // PW_RENDERFULLCONTENT (2) captures Direct2D hardware-accelerated content cleanly!
-    BOOL ok = PrintWindow(hwnd_, memDc, 2 /*PW_RENDERFULLCONTENT*/ | 1 /*PW_CLIENTONLY*/);
-    if (!ok) {
-        BitBlt(memDc, 0, 0, w, h, wndDc, 0, 0, SRCCOPY);
-    }
-    SelectObject(memDc, old);
-    DeleteDC(memDc);
-    ReleaseDC(hwnd_, wndDc);
-
+    const UINT w = 1280;
+    const UINT h = 800;
     bool saved = false;
+
     IWICImagingFactory* wic = nullptr;
     if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
                                    IID_IWICImagingFactory, reinterpret_cast<void**>(&wic))) && wic) {
         IWICBitmap* wicBmp = nullptr;
-        if (SUCCEEDED(wic->CreateBitmapFromHBITMAP(hBmp, nullptr, WICBitmapIgnoreAlpha, &wicBmp)) && wicBmp) {
-            IWICStream* stream = nullptr;
-            if (SUCCEEDED(wic->CreateStream(&stream)) && stream) {
-                if (SUCCEEDED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE))) {
-                    IWICBitmapEncoder* enc = nullptr;
-                    if (SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) && enc) {
-                        if (SUCCEEDED(enc->Initialize(stream, WICBitmapEncoderNoCache))) {
-                            IWICBitmapFrameEncode* frame = nullptr;
-                            if (SUCCEEDED(enc->CreateNewFrame(&frame, nullptr)) && frame) {
-                                if (SUCCEEDED(frame->Initialize(nullptr)) &&
-                                    SUCCEEDED(frame->SetSize(static_cast<UINT>(w), static_cast<UINT>(h)))) {
-                                    WICPixelFormatGUID fmt = GUID_WICPixelFormat24bppBGR;
-                                    frame->SetPixelFormat(&fmt);
-                                    if (SUCCEEDED(frame->WriteSource(wicBmp, nullptr)) &&
-                                        SUCCEEDED(frame->Commit()) &&
-                                        SUCCEEDED(enc->Commit())) {
-                                        saved = true;
+        if (SUCCEEDED(wic->CreateBitmap(w, h, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand, &wicBmp)) && wicBmp) {
+            D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+                D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+                96.0f, 96.0f);
+            ID2D1RenderTarget* wicRt = nullptr;
+            if (SUCCEEDED(d2dFactory_->CreateWicBitmapRenderTarget(wicBmp, props, &wicRt)) && wicRt) {
+                ID2D1SolidColorBrush* wicBrush = nullptr;
+                wicRt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+                if (SUCCEEDED(wicRt->CreateSolidColorBrush(theme::kTextPrimary, &wicBrush)) && wicBrush) {
+                    ID2D1RenderTarget* prevRt = rt_;
+                    ID2D1SolidColorBrush* prevBrush = brush_;
+                    rt_ = wicRt;
+                    brush_ = wicBrush;
+
+                    hitTargets_.clear();
+                    rt_->BeginDraw();
+                    rt_->Clear(theme::kBgCanvas);
+                    drawHeader(static_cast<float>(w), latestSnap_);
+                    switch (activeTab_) {
+                        case DashboardTab::Overview:     drawOverviewTab(static_cast<float>(w), static_cast<float>(h), latestSnap_); break;
+                        case DashboardTab::CpuCores:     drawCpuCoresTab(static_cast<float>(w), static_cast<float>(h), latestSnap_); break;
+                        case DashboardTab::GpusHardware: drawGpusHardwareTab(static_cast<float>(w), static_cast<float>(h), latestSnap_); break;
+                        case DashboardTab::Processes:    drawProcessesTab(static_cast<float>(w), static_cast<float>(h), latestSnap_); break;
+                        case DashboardTab::Settings:     drawSettingsTab(static_cast<float>(w), static_cast<float>(h), latestSnap_); break;
+                    }
+                    rt_->EndDraw();
+
+                    rt_ = prevRt;
+                    brush_ = prevBrush;
+                    wicBrush->Release();
+
+                    IWICStream* stream = nullptr;
+                    if (SUCCEEDED(wic->CreateStream(&stream)) && stream) {
+                        if (SUCCEEDED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE))) {
+                            IWICBitmapEncoder* enc = nullptr;
+                            if (SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) && enc) {
+                                if (SUCCEEDED(enc->Initialize(stream, WICBitmapEncoderNoCache))) {
+                                    IWICBitmapFrameEncode* frame = nullptr;
+                                    if (SUCCEEDED(enc->CreateNewFrame(&frame, nullptr)) && frame) {
+                                        if (SUCCEEDED(frame->Initialize(nullptr)) &&
+                                            SUCCEEDED(frame->SetSize(w, h))) {
+                                            WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+                                            frame->SetPixelFormat(&fmt);
+                                            if (SUCCEEDED(frame->WriteSource(wicBmp, nullptr)) &&
+                                                SUCCEEDED(frame->Commit()) &&
+                                                SUCCEEDED(enc->Commit())) {
+                                                saved = true;
+                                            }
+                                        }
+                                        frame->Release();
                                     }
                                 }
-                                frame->Release();
+                                enc->Release();
                             }
                         }
-                        enc->Release();
+                        stream->Release();
                     }
                 }
-                stream->Release();
+                wicRt->Release();
             }
             wicBmp->Release();
         }
         wic->Release();
     }
-
-    DeleteObject(hBmp);
     return saved;
 }
 

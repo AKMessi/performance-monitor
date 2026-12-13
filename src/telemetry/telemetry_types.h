@@ -12,6 +12,10 @@
 #include <algorithm>
 #include <cmath>
 
+#ifndef PULSEMON_VERSION_STR
+#define PULSEMON_VERSION_STR "1.0.0"
+#endif
+
 namespace pm {
 
 constexpr size_t kHistoryLength = 120;      // 120 samples for sparklines (60s @ 500ms)

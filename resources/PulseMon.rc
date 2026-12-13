@@ -3,7 +3,9 @@
 #define IDI_PULSEMON 101
 
 IDI_PULSEMON ICON "PulseMon.ico"
+#ifndef __MINGW32__
 1 24 "PulseMon.manifest"
+#endif
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION 1,0,0,0

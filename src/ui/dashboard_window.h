@@ -75,7 +75,8 @@ private:
 
     ID2D1Factory* d2dFactory_ = nullptr;
     IDWriteFactory* dwFactory_ = nullptr;
-    ID2D1HwndRenderTarget* rt_ = nullptr;
+    ID2D1HwndRenderTarget* hwndRt_ = nullptr;
+    ID2D1RenderTarget* rt_ = nullptr; // active render target (hwndRt_ or WIC for PNG capture)
     ID2D1SolidColorBrush* brush_ = nullptr;
     ID2D1StrokeStyle* roundStroke_ = nullptr;
     d2d::FontPack fonts_{};

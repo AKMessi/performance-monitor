@@ -1,5 +1,6 @@
 #include "telemetry/baremetal_sensors.h"
 
+#include <winioctl.h>
 #include <setupapi.h>
 #include <initguid.h>
 #include <emi.h>
@@ -225,11 +226,8 @@ bool BareMetalSensors::sampleEmiPower(double& outWatts) {
             continue;
         }
         if (static_cast<size_t>(ch.pkgChannelIndex) >= data.size()) continue;
-        const auto& m = data[ch.pkgChannelIndex].ChannelData[0];
-        // Note: EMI_MEASUREMENT_DATA_V2 has ChannelData[1] array of EMI_CHANNEL_MEASUREMENT_DATA
         const auto* rawArr = reinterpret_cast<const EMI_CHANNEL_MEASUREMENT_DATA*>(data.data());
         const auto& cur = rawArr[ch.pkgChannelIndex];
-        (void)m;
 
         if (ch.hasPrev && cur.AbsoluteTime > ch.prevTime && cur.AbsoluteEnergy >= ch.prevEnergy) {
             double dtSec = static_cast<double>(cur.AbsoluteTime - ch.prevTime) * 1e-7; // 100ns -> sec

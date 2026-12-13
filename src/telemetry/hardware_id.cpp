@@ -193,6 +193,9 @@ void probeCpuid(HardwareIdentity& hw) {
         }
         hw.cpuBrand = collapseSpaces(brand);
     }
+    if (hw.cpuBrand.empty()) {
+        hw.cpuBrand = collapseSpaces(readRegistryCpuString(L"ProcessorNameString"));
+    }
 
     std::ostringstream oss;
     for (size_t i = 0; i < isa.size(); ++i) {
